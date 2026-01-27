@@ -1,0 +1,222 @@
+//
+//  AppDelegate.swift
+//  TimeTracker
+//
+//  Manages the menu bar status item, popover, and app lifecycle.
+//
+
+import Cocoa
+import SwiftUI
+
+class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var popover: NSPopover?
+    private var statusBarButton: NSStatusBarButton?
+    private var updateTimer: Timer?
+    private var globalHotKey: HotKey?
+    private var lastDisplayedMenuBarText: String = ""
+
+    let timeTrackingManager = TimeTrackingManager()
+    let calendarManager = CalendarManager()
+    let projectHistory = ProjectHistoryManager()
+    
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMenuBar()
+        requestCalendarAccess()
+        setupGlobalHotkey()
+    }
+    
+    func applicationWillTerminate(_ notification: Notification) {
+        // Save any ongoing tracking session before quitting
+        if timeTrackingManager.isTracking {
+            stopTrackingAndSave()
+        }
+    }
+    
+    // MARK: - Menu Bar Setup
+    
+    private func setupMenuBar() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        
+        if let button = statusItem?.button {
+            statusBarButton = button
+            updateStatusBarDisplay()
+            button.action = #selector(statusBarButtonClicked)
+            button.target = self
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        
+        setupPopover()
+    }
+    
+    private func setupPopover() {
+        popover = NSPopover()
+        popover?.contentSize = NSSize(width: 280, height: 200)
+        popover?.behavior = .transient
+        popover?.animates = true
+        updatePopoverContent()
+    }
+    
+    private func updatePopoverContent() {
+        let contentView = PopoverContentView(
+            timeTrackingManager: timeTrackingManager,
+            calendarManager: calendarManager,
+            projectHistory: projectHistory,
+            onStartTracking: { [weak self] project, description in
+                self?.startTracking(project: project, description: description)
+            },
+            onStopTracking: { [weak self] in
+                self?.stopTrackingAndSave()
+            },
+            onQuit: {
+                NSApplication.shared.terminate(nil)
+            }
+        )
+        popover?.contentViewController = NSHostingController(rootView: contentView)
+    }
+    
+    // MARK: - Status Bar Display
+    
+    func updateStatusBarDisplay() {
+        guard let button = statusBarButton else { return }
+
+        // Set beige droplet icon (only once on first call)
+        if button.image == nil {
+            if let dropletImage = NSImage(systemSymbolName: "drop.fill", accessibilityDescription: "Tend") {
+                let config = NSImage.SymbolConfiguration(textStyle: .caption1, scale: .large)
+                let configuredImage = dropletImage.withSymbolConfiguration(config) ?? dropletImage
+                configuredImage.isTemplate = true
+                button.image = configuredImage
+                button.appearsDisabled = false
+                // Set the button's appearance to use beige tint
+                if let cell = button.cell as? NSButtonCell {
+                    cell.highlightsBy = []
+                }
+            }
+        }
+
+        // Build the new menu bar text - show description (task name)
+        let newTitle: String
+        if timeTrackingManager.isTracking {
+            let taskName = timeTrackingManager.currentTaskName
+            let displayName = taskName.count > 50 ? String(taskName.prefix(50)) + "…" : taskName
+            newTitle = " \(displayName) \(timeTrackingManager.menuBarFormattedTime)"
+        } else {
+            newTitle = ""
+        }
+
+        // Only update the display if the text actually changed (reduces CPU usage)
+        if newTitle != lastDisplayedMenuBarText {
+            button.title = newTitle
+            lastDisplayedMenuBarText = newTitle
+        }
+    }
+    
+    // MARK: - Actions
+    
+    @objc private func statusBarButtonClicked(_ sender: NSStatusBarButton) {
+        guard let popover = popover, let button = statusItem?.button else { return }
+
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            calendarManager.refreshTodaysTotal()
+            updatePopoverContent()
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+
+            // Make sure the popover window becomes key to receive keyboard input
+            popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+    
+    private func startTracking(project: String, description: String) {
+        timeTrackingManager.startTracking(project: project, description: description)
+        popover?.performClose(nil)
+
+        // Start timer to update menu bar display
+        updateTimer?.invalidate()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.updateStatusBarDisplay()
+        }
+
+        updateStatusBarDisplay()
+    }
+
+    private func stopTrackingAndSave() {
+        guard let entry = timeTrackingManager.stopTracking() else { return }
+
+        // Stop the display update timer
+        updateTimer?.invalidate()
+        updateTimer = nil
+
+        // Save to calendar
+        calendarManager.saveTimeEntry(project: entry.project, description: entry.description, start: entry.start, end: entry.end)
+
+        // Refresh today's total to include the newly saved session
+        calendarManager.refreshTodaysTotal()
+
+        updateStatusBarDisplay()
+        updatePopoverContent()
+    }
+    
+    // MARK: - Calendar Access
+    
+    private func requestCalendarAccess() {
+        Task {
+            let granted = await calendarManager.requestAccess()
+            if !granted {
+                await MainActor.run {
+                    showCalendarAccessAlert()
+                }
+            }
+        }
+    }
+    
+    private func showCalendarAccessAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Calendar Access Required"
+        alert.informativeText = "Tend needs calendar access to save your time entries. Please grant access in System Settings > Privacy & Security > Calendars."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Later")
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    // MARK: - Global Hotkey (Command+Option+T)
+
+    private func setupGlobalHotkey() {
+        // Register Command+Option+T hotkey
+        globalHotKey = HotKey(key: .t, modifiers: [.command, .option])
+        globalHotKey?.keyDownHandler = { [weak self] in
+            self?.handleGlobalHotkey()
+        }
+        print("✓ Global hotkey registered: ⌘⌥T")
+    }
+
+    private func handleGlobalHotkey() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let button = self.statusItem?.button else { return }
+
+            // Stop tracking if currently tracking
+            if self.timeTrackingManager.isTracking {
+                self.stopTrackingAndSave()
+            }
+
+            // Close popover if it's open (will reopen it below)
+            if let popover = self.popover, popover.isShown {
+                popover.performClose(nil)
+            }
+
+            // Refresh stats and open popover
+            self.calendarManager.refreshTodaysTotal()
+            self.updatePopoverContent()
+            self.popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            self.popover?.contentViewController?.view.window?.makeKey()
+        }
+    }
+}
