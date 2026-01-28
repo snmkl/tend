@@ -43,8 +43,13 @@ struct ProjectInputView: View {
                     .onChange(of: projectName) { _ in
                         showSuggestions = projectFocused && !projectName.trimmingCharacters(in: .whitespaces).isEmpty
                     }
+                    .onChange(of: descriptionFocused) { focused in
+                        if focused && !suggestions.isEmpty {
+                            projectName = suggestions[0]
+                            showSuggestions = false
+                        }
+                    }
                     .onSubmit {
-                        // Move to description on Tab
                         descriptionFocused = true
                     }
 
