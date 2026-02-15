@@ -57,6 +57,7 @@ struct ProjectSummary {
     let totalDuration: TimeInterval
     let totalRoundedDuration: TimeInterval
     let entryCount: Int
+    var hourlyRate: Double? = nil
 
     var formattedDuration: String {
         totalDuration.formattedHourMinutes()
@@ -65,37 +66,91 @@ struct ProjectSummary {
     var formattedRoundedDuration: String {
         totalRoundedDuration.formattedHourMinutes()
     }
+
+    var billedAmount: Double? {
+        guard let rate = hourlyRate else { return nil }
+        return (totalRoundedDuration / 3600.0) * rate
+    }
 }
 
-struct WeeklySummary {
+struct WeekBlock {
     let weekStart: Date
-    let weekEnd: Date
+    let weekEnd: Date   // exclusive (start of next week)
     let summaries: [ProjectSummary]
+    let isCurrentWeek: Bool
 
-    var totalDuration: TimeInterval {
-        summaries.reduce(0) { $0 + $1.totalDuration }
+    var totalDuration: TimeInterval     { summaries.reduce(0) { $0 + $1.totalDuration } }
+    var totalRoundedDuration: TimeInterval { summaries.reduce(0) { $0 + $1.totalRoundedDuration } }
+
+    var totalBilledAmount: Double? {
+        let amounts = summaries.compactMap { $0.billedAmount }
+        return amounts.isEmpty ? nil : amounts.reduce(0, +)
     }
 
-    var totalRoundedDuration: TimeInterval {
-        summaries.reduce(0) { $0 + $1.totalRoundedDuration }
+    var formattedTotalRounded: String { totalRoundedDuration.formattedHourMinutes() }
+
+    /// Compact date range, e.g. "Feb 3–9" or "Jan 27–Feb 2"
+    var formattedDateRange: String {
+        let cal = Calendar.current
+        let endInclusive = cal.date(byAdding: .day, value: -1, to: weekEnd)!
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MMM d"
+        let startStr = fmt.string(from: weekStart)
+        if cal.component(.month, from: weekStart) == cal.component(.month, from: endInclusive) {
+            fmt.dateFormat = "d"
+            return "\(startStr)–\(fmt.string(from: endInclusive))"
+        } else {
+            return "\(startStr)–\(fmt.string(from: endInclusive))"
+        }
+    }
+}
+
+struct MonthSummary {
+    let monthStart: Date
+    let weekBlocks: [WeekBlock]
+
+    var totalDuration: TimeInterval     { weekBlocks.reduce(0) { $0 + $1.totalDuration } }
+    var totalRoundedDuration: TimeInterval { weekBlocks.reduce(0) { $0 + $1.totalRoundedDuration } }
+
+    var totalBilledAmount: Double? {
+        let amounts = weekBlocks.compactMap { $0.totalBilledAmount }
+        return amounts.isEmpty ? nil : amounts.reduce(0, +)
     }
 
-    var totalEntries: Int {
-        summaries.reduce(0) { $0 + $1.entryCount }
-    }
+    var formattedTotalRounded: String { totalRoundedDuration.formattedHourMinutes() }
 
-    var formattedWeekRange: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
-        return "\(formatter.string(from: weekStart)) – \(formatter.string(from: weekEnd))"
-    }
+    var currentWeek: WeekBlock? { weekBlocks.first(where: { $0.isCurrentWeek }) }
+    var pastWeeks: [WeekBlock]  { weekBlocks.filter { !$0.isCurrentWeek } }
 
-    var formattedWeekTotal: String {
-        totalDuration.formattedHourMinutes()
+    var formattedMonth: String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MMM yyyy"
+        return fmt.string(from: monthStart)
     }
+}
 
-    var formattedRoundedWeekTotal: String {
-        totalRoundedDuration.formattedHourMinutes()
+// MARK: - Project Configuration Models
+
+struct ProjectDefinition: Codable, Identifiable {
+    var id: String { name }
+    var name: String
+    var hourlyRate: Double?
+    var isActive: Bool
+
+    init(name: String, hourlyRate: Double? = nil, isActive: Bool = true) {
+        self.name = name
+        self.hourlyRate = hourlyRate
+        self.isActive = isActive
+    }
+}
+
+struct MonthConfig: Codable {
+    var version: Int
+    var projects: [ProjectDefinition]
+
+    init(projects: [ProjectDefinition] = []) {
+        self.version = 1
+        self.projects = projects
     }
 }
 

@@ -27,20 +27,22 @@ struct PopoverContentView: View {
     let onStopTracking: () -> Void
     let onQuit: () -> Void
 
+    @State private var showProjectManager = false
+
     var body: some View {
         VStack(spacing: 0) {
             TodayStatsView(
                 calendarManager: calendarManager,
                 timeTrackingManager: timeTrackingManager
             )
-            .padding(.bottom, 12)
+            .padding(.bottom, 6)
 
             WeeklySummaryView(calendarManager: calendarManager)
-                .padding(.bottom, 12)
+                .padding(.bottom, 6)
 
             Divider()
                 .overlay(Color.tendBrown.opacity(0.2))
-                .padding(.bottom, 8)
+                .padding(.bottom, 6)
 
             if timeTrackingManager.isTracking {
                 TrackingStatusView(
@@ -49,14 +51,25 @@ struct PopoverContentView: View {
                 )
             } else {
                 ProjectInputView(
+                    calendarManager: calendarManager,
                     projectHistory: projectHistory,
                     onStartTracking: onStartTracking
                 )
             }
 
-            // Footer with quit button
+            // Footer with gear and quit buttons
             HStack(spacing: 8) {
+                Button(action: { showProjectManager = true }) {
+                    Image(systemName: "gearshape")
+                        .foregroundColor(.tendDark.opacity(0.5))
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 8)
+                .help("Manage Projects")
+
                 Spacer()
+
                 Button(action: onQuit) {
                     Text("Quit")
                         .foregroundColor(.tendDark.opacity(0.6))
@@ -65,14 +78,17 @@ struct PopoverContentView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
         .frame(width: 280)
         .background(Color.tendBeige)
+        .sheet(isPresented: $showProjectManager) {
+            ProjectManagerView(calendarManager: calendarManager)
+        }
     }
 }
 
@@ -87,17 +103,17 @@ struct TrackingStatusView: View {
     @State private var displayTime: String = "00:00:00"
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             // Project name (smaller, muted)
             Text(timeTrackingManager.currentProject)
-                .font(.caption)
+                .font(.callout)
                 .fontWeight(.semibold)
                 .foregroundColor(.tendBrown.opacity(0.7))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             // Description (larger, prominent)
             Text(timeTrackingManager.currentTaskName)
-                .font(.title3)
+                .font(.headline)
                 .fontWeight(.medium)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,9 +121,9 @@ struct TrackingStatusView: View {
 
             // Timer display
             Text(displayTime)
-                .font(.system(size: 32, weight: .light, design: .monospaced))
+                .font(.system(size: 28, weight: .light, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
                 .foregroundColor(.tendBrown)
 
             // Stop button
@@ -121,7 +137,7 @@ struct TrackingStatusView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.tendGold)
-            .controlSize(.large)
+            .controlSize(.regular)
         }
         .onAppear {
             startDisplayTimer()
@@ -150,14 +166,14 @@ struct TodayStatsView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text("Today")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundColor(.tendDark.opacity(0.7))
                 Spacer()
                 Text(formatDuration(calendarManager.todaysTotalTime))
-                    .font(.system(.body, design: .monospaced))
+                    .font(.system(.callout, design: .monospaced))
                     .fontWeight(.semibold)
                     .foregroundColor(.tendBrown)
             }
@@ -165,17 +181,13 @@ struct TodayStatsView: View {
             if timeTrackingManager.isTracking, let currentTime = currentSessionTime {
                 HStack {
                     Spacer()
-                    Text("Current: ")
-                        .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.6))
-                    +
                     Text("+\(formatDuration(currentTime))")
-                        .font(.caption2)
+                        .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundColor(.tendGold)
 
                     Text("→")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundColor(.tendDark.opacity(0.4))
 
                     Text(formatDuration(projectedTotal))
@@ -185,8 +197,8 @@ struct TodayStatsView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .background(Color.white.opacity(0.5))
         .cornerRadius(8)
         .overlay(
