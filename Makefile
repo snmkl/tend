@@ -39,7 +39,7 @@ EXECUTABLE   := $(MACOS_DIR)/$(APP_NAME)
 # Build Targets
 # =============================================================================
 
-.PHONY: all build release run install uninstall clean help check
+.PHONY: all build release run install uninstall login-item login-item-remove clean help check
 
 # Default target
 all: build
@@ -107,6 +107,16 @@ uninstall:
 	@rm -rf /Applications/$(APP_NAME).app
 	@echo "✓ Uninstalled"
 
+# Register app to open at login
+login-item:
+	@echo "→ Registering $(APP_NAME) to open at login..."
+	@swift -e 'import ServiceManagement; try SMAppService.mainApp.register(); print("✓ $(APP_NAME) will open at login")'
+
+# Unregister app from login items
+login-item-remove:
+	@echo "→ Removing $(APP_NAME) from login items..."
+	@swift -e 'import ServiceManagement; try SMAppService.mainApp.unregister(); print("✓ $(APP_NAME) removed from login items")'
+
 # =============================================================================
 # Utility Targets
 # =============================================================================
@@ -141,18 +151,21 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Targets:"
-	@echo "  build          Build debug version (default)"
-	@echo "  release        Build optimized release version"
-	@echo "  run            Build and launch the app"
-	@echo "  run-foreground Build and run in terminal (see logs)"
-	@echo "  install        Build release and install to /Applications"
-	@echo "  uninstall      Remove from /Applications"
-	@echo "  clean          Remove build directory"
-	@echo "  check          Verify build prerequisites"
-	@echo "  help           Show this help message"
+	@echo "  build              Build debug version (default)"
+	@echo "  release            Build optimized release version"
+	@echo "  run                Build and launch the app"
+	@echo "  run-foreground     Build and run in terminal (see logs)"
+	@echo "  install            Build release and install to /Applications"
+	@echo "  uninstall          Remove from /Applications"
+	@echo "  login-item         Register app to open at login"
+	@echo "  login-item-remove  Unregister app from login items"
+	@echo "  clean              Remove build directory"
+	@echo "  check              Verify build prerequisites"
+	@echo "  help               Show this help message"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make                 # Build debug version"
-	@echo "  make run             # Build and launch"
-	@echo "  make release install # Build release and install"
+	@echo "  make                       # Build debug version"
+	@echo "  make run                   # Build and launch"
+	@echo "  make release install       # Build release and install"
+	@echo "  make install login-item    # Install and register for login"
 	@echo ""

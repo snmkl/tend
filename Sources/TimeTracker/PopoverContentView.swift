@@ -55,7 +55,7 @@ struct PopoverContentView: View {
             }
 
             // Footer with quit button
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button(action: onQuit) {
                     Text("Quit")
@@ -63,9 +63,10 @@ struct PopoverContentView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 8)
             }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)
