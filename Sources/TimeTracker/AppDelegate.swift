@@ -56,7 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         popover?.animates = true
         updatePopoverContent()
     }
-    
+
     private func updatePopoverContent() {
         let contentView = PopoverContentView(
             timeTrackingManager: timeTrackingManager,
@@ -219,4 +219,5 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.popover?.contentViewController?.view.window?.makeKey()
         }
     }
+
 }
