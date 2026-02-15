@@ -51,7 +51,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private func setupPopover() {
         popover = NSPopover()
-        popover?.contentSize = NSSize(width: 280, height: 200)
         popover?.behavior = .transient
         popover?.animates = true
         updatePopoverContent()
@@ -72,7 +71,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApplication.shared.terminate(nil)
             }
         )
-        popover?.contentViewController = NSHostingController(rootView: contentView)
+        let controller = NSHostingController(rootView: contentView)
+        controller.sizingOptions = [.preferredContentSize]
+        popover?.contentViewController = controller
     }
     
     // MARK: - Status Bar Display
@@ -121,6 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
         } else {
             calendarManager.refreshTodaysTotal()
+            calendarManager.refreshCurrentMonthProjects()
             updatePopoverContent()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 
@@ -164,7 +166,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func requestCalendarAccess() {
         Task {
             let granted = await calendarManager.requestAccess()
-            if !granted {
+            if granted {
+                await MainActor.run { self.calendarManager.refreshCurrentMonthProjects() }
+            } else {
                 await MainActor.run {
                     showCalendarAccessAlert()
                 }
@@ -214,6 +218,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             // Refresh stats and open popover
             self.calendarManager.refreshTodaysTotal()
+            self.calendarManager.refreshCurrentMonthProjects()
             self.updatePopoverContent()
             self.popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             self.popover?.contentViewController?.view.window?.makeKey()

@@ -17,6 +17,7 @@ class CalendarManager: ObservableObject {
     private let eventStore = EKEventStore()
 
     @Published private(set) var todaysTotalTime: TimeInterval = 0
+    @Published var currentMonthProjects: [ProjectDefinition] = []
 
     init() {
         refreshTodaysTotal()
@@ -249,7 +250,7 @@ class CalendarManager: ObservableObject {
             calendars: [calendar]
         )
 
-        return eventStore.events(matching: predicate)
+        return eventStore.events(matching: predicate).filter { $0.title != "TEND_CONFIG" }
     }
 
     /// Returns the total time tracked today
@@ -283,50 +284,185 @@ class CalendarManager: ObservableObject {
         return (weekStart, weekEnd)
     }
 
-    /// Fetches entries for the current week (Monday to Sunday)
-    func getWeeksEntries() -> [TimeEntry] {
+    /// Fetches parsed entries for an arbitrary date range from the Tend calendar.
+    private func getEntriesForRange(start: Date, end: Date) -> [TimeEntry] {
         guard hasAccess else { return [] }
-
         guard let calendar = eventStore.calendars(for: .event)
-                .first(where: { $0.title == calendarName }) else {
-            return []
-        }
+                .first(where: { $0.title == calendarName }) else { return [] }
 
-        let (weekStart, weekEnd) = getCurrentWeekBoundaries()
-        let predicate = eventStore.predicateForEvents(
-            withStart: weekStart,
-            end: weekEnd,
-            calendars: [calendar]
-        )
-
-        return eventStore.events(matching: predicate).map { parseTimeEntry(from: $0) }
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+        return eventStore.events(matching: predicate)
+            .filter { $0.title != "TEND_CONFIG" }
+            .map { parseTimeEntry(from: $0) }
     }
 
-    /// Returns a weekly summary aggregating time by project
-    func getWeeklySummary() -> WeeklySummary {
-        let entries = getWeeksEntries()
+    /// Fetches entries for the current week (Monday to Sunday)
+    func getWeeksEntries() -> [TimeEntry] {
         let (weekStart, weekEnd) = getCurrentWeekBoundaries()
+        return getEntriesForRange(start: weekStart, end: weekEnd)
+    }
 
-        // Group by project, tracking both actual and rounded durations
-        var projectMap: [String: (totalActual: TimeInterval, totalRounded: TimeInterval, count: Int)] = [:]
+    // MARK: - Month Summary
 
-        for entry in entries {
-            let key = entry.project
-            if var existing = projectMap[key] {
-                existing.totalActual += entry.duration
-                existing.totalRounded += entry.roundedDuration
-                existing.count += 1
-                projectMap[key] = existing
-            } else {
-                projectMap[key] = (entry.duration, entry.roundedDuration, 1)
+    /// Builds a MonthSummary for the current calendar month.
+    /// Shows every Mon–Sun week that overlaps the month (skipping empty past weeks).
+    func getMonthSummary() async -> MonthSummary {
+        let today = Date()
+        let cal = Calendar.current
+
+        // 1st of current month (midnight)
+        let monthStart = configEventDate(for: today)
+
+        // First Monday on or after the 1st of the month
+        let msWeekday = cal.dateComponents([.weekday], from: monthStart).weekday ?? 1
+        let daysToMonday: Int
+        switch msWeekday {
+        case 2:  daysToMonday = 0           // already Monday
+        case 1:  daysToMonday = 1           // Sunday → next day
+        default: daysToMonday = 9 - msWeekday  // Tue=6, Wed=5, Thu=4, Fri=3, Sat=2
+        }
+        let firstWeekStart = cal.startOfDay(for: cal.date(byAdding: .day, value: daysToMonday, to: monthStart)!)
+
+        // Monday of the current week
+        let todayWeekday = cal.dateComponents([.weekday], from: today).weekday ?? 1
+        let daysToThisMonday = (todayWeekday == 1) ? -6 : (2 - todayWeekday)
+        let currentWeekStart = cal.startOfDay(for: cal.date(byAdding: .day, value: daysToThisMonday, to: today)!)
+
+        // Load rate map once for the whole month
+        let config = loadMonthConfig(for: today)
+        let rateMap: [String: Double?] = config.map {
+            Dictionary(uniqueKeysWithValues: $0.projects.map { ($0.name, $0.hourlyRate) })
+        } ?? [:]
+
+        // Iterate week by week from firstWeekStart through currentWeekStart
+        var weekBlocks: [WeekBlock] = []
+        var weekStart = firstWeekStart
+
+        while weekStart <= currentWeekStart {
+            let weekEnd = cal.date(byAdding: .day, value: 7, to: weekStart)!
+            let isCurrent = weekStart == currentWeekStart
+            let entries = getEntriesForRange(start: weekStart, end: weekEnd)
+
+            // Skip empty past weeks
+            if !isCurrent && entries.isEmpty {
+                weekStart = weekEnd
+                continue
             }
+
+            // Aggregate by project
+            var projectMap: [String: (actual: TimeInterval, rounded: TimeInterval, count: Int)] = [:]
+            for entry in entries {
+                if var ex = projectMap[entry.project] {
+                    ex.actual  += entry.duration
+                    ex.rounded += entry.roundedDuration
+                    ex.count   += 1
+                    projectMap[entry.project] = ex
+                } else {
+                    projectMap[entry.project] = (entry.duration, entry.roundedDuration, 1)
+                }
+            }
+
+            var summaries = projectMap
+                .map { ProjectSummary(projectName: $0.key, totalDuration: $0.value.actual,
+                                      totalRoundedDuration: $0.value.rounded, entryCount: $0.value.count) }
+                .sorted { $0.totalRoundedDuration > $1.totalRoundedDuration }
+
+            summaries = summaries.map { s in
+                var s = s; s.hourlyRate = rateMap[s.projectName] ?? nil; return s
+            }
+
+            weekBlocks.append(WeekBlock(weekStart: weekStart, weekEnd: weekEnd,
+                                        summaries: summaries, isCurrentWeek: isCurrent))
+            weekStart = weekEnd
         }
 
-        // Convert to ProjectSummary array, sorted by rounded duration
-        let summaries = projectMap
-            .map { ProjectSummary(projectName: $0.key, totalDuration: $0.value.totalActual, totalRoundedDuration: $0.value.totalRounded, entryCount: $0.value.count) }
-            .sorted { $0.totalRoundedDuration > $1.totalRoundedDuration }
+        return MonthSummary(monthStart: monthStart, weekBlocks: weekBlocks)
+    }
 
-        return WeeklySummary(weekStart: weekStart, weekEnd: weekEnd, summaries: summaries)
+    // MARK: - Month Config (Project Definitions)
+
+    /// Returns midnight on the 1st of the month containing `date`
+    private func configEventDate(for date: Date) -> Date {
+        let cal = Calendar.current
+        let components = cal.dateComponents([.year, .month], from: date)
+        return cal.date(from: components)!
+    }
+
+    /// Loads the most recent MonthConfig at or before the month of `date`.
+    /// Walks backwards up to 12 months if no config exists for the given month.
+    func loadMonthConfig(for date: Date) -> MonthConfig? {
+        guard hasAccess else { return nil }
+        guard let tendCalendar = eventStore.calendars(for: .event)
+                .first(where: { $0.title == calendarName }) else { return nil }
+
+        let targetDate = configEventDate(for: date)
+        let searchStart = Calendar.current.date(byAdding: .month, value: -12, to: targetDate)!
+        let searchEnd = Calendar.current.date(byAdding: .day, value: 1, to: targetDate)!
+
+        let predicate = eventStore.predicateForEvents(
+            withStart: searchStart,
+            end: searchEnd,
+            calendars: [tendCalendar]
+        )
+        let events = eventStore.events(matching: predicate)
+
+        let configEvents = events
+            .filter { $0.title == "TEND_CONFIG" && $0.startDate <= searchEnd }
+            .sorted { $0.startDate > $1.startDate }
+
+        guard let mostRecent = configEvents.first,
+              let notes = mostRecent.notes,
+              let data = notes.data(using: .utf8) else { return nil }
+
+        return try? JSONDecoder().decode(MonthConfig.self, from: data)
+    }
+
+    /// Saves a MonthConfig as a TEND_CONFIG event on the 1st of `date`'s month.
+    /// Updates an existing event if one already exists for that month.
+    func saveMonthConfig(_ config: MonthConfig, for date: Date) async {
+        guard hasAccess else { return }
+        guard let tendCalendar = getOrCreateCalendar() else { return }
+
+        let targetDate = configEventDate(for: date)
+        let endDate = Calendar.current.date(byAdding: .minute, value: 1, to: targetDate)!
+
+        guard let data = try? JSONEncoder().encode(config),
+              let json = String(data: data, encoding: .utf8) else { return }
+
+        // Search for existing TEND_CONFIG event on the 1st of this month
+        let searchEnd = Calendar.current.date(byAdding: .day, value: 1, to: targetDate)!
+        let predicate = eventStore.predicateForEvents(
+            withStart: targetDate,
+            end: searchEnd,
+            calendars: [tendCalendar]
+        )
+        let existingEvent = eventStore.events(matching: predicate)
+            .first(where: { $0.title == "TEND_CONFIG" })
+
+        let event = existingEvent ?? EKEvent(eventStore: eventStore)
+        if existingEvent == nil {
+            event.title = "TEND_CONFIG"
+            event.startDate = targetDate
+            event.endDate = endDate
+            event.calendar = tendCalendar
+        }
+        event.notes = json
+
+        do {
+            try eventStore.save(event, span: .thisEvent)
+            print("✓ Saved TEND_CONFIG for \(targetDate)")
+            await MainActor.run { currentMonthProjects = config.projects }
+        } catch {
+            print("❌ Failed to save TEND_CONFIG: \(error)")
+        }
+    }
+
+    /// Loads the current month's project definitions and publishes them.
+    /// Synchronous — safe to call on the main thread before building views.
+    func refreshCurrentMonthProjects() {
+        guard hasAccess else { return }
+        if let config = loadMonthConfig(for: Date()) {
+            currentMonthProjects = config.projects
+        }
     }
 }
