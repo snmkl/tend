@@ -14,7 +14,7 @@ import AppKit
 import Combine
 
 class CalendarManager: ObservableObject {
-    private let eventStore = EKEventStore()
+    let eventStore = EKEventStore()
 
     @Published private(set) var todaysTotalTime: TimeInterval = 0
     @Published var currentMonthProjects: [ProjectDefinition] = []
@@ -137,12 +137,13 @@ class CalendarManager: ObservableObject {
     func saveTimeEntry(project: String, description: String, start: Date, end: Date) {
         guard hasAccess else {
             print("❌ No calendar access - cannot save time entry")
-            showNoAccessNotification()
+            showSaveErrorAlert(message: "Calendar access denied. Please grant access in System Settings > Privacy & Security > Calendars.")
             return
         }
 
         guard let calendar = getOrCreateCalendar() else {
             print("❌ Could not get or create calendar")
+            showSaveErrorAlert(message: "Failed to create or find the Tend calendar. Please check Calendar.app.")
             return
         }
 
@@ -168,8 +169,35 @@ class CalendarManager: ObservableObject {
         do {
             try eventStore.save(event, span: .thisEvent)
             print("✓ Saved: \"\(project) - \(description)\" (\(hours)h \(minutes)m) to \(calendarName)")
+
+            // Verify the event was actually saved
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.verifyEventSaved(eventIdentifier: event.eventIdentifier)
+            }
         } catch {
             print("❌ Failed to save event: \(error)")
+            showSaveErrorAlert(message: "Failed to save time entry: \(error.localizedDescription)")
+        }
+    }
+
+    private func verifyEventSaved(eventIdentifier: String?) {
+        guard let identifier = eventIdentifier,
+              let event = eventStore.event(withIdentifier: identifier) else {
+            print("⚠️ Warning: Could not verify event was saved")
+            showSaveErrorAlert(message: "Time entry may not have been saved. Please check Calendar.app.")
+            return
+        }
+        print("✓ Verified: Event saved with ID \(identifier)")
+    }
+
+    private func showSaveErrorAlert(message: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Save Failed"
+            alert.informativeText = message
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
         }
     }
     
@@ -182,11 +210,23 @@ class CalendarManager: ObservableObject {
         NSUserNotificationCenter.default.deliver(notification)
     }
     
+    // MARK: - Calendar Access (for BackupManager)
+
+    /// Returns the Tend calendar if it exists
+    func getTendCalendar() -> EKCalendar? {
+        return eventStore.calendars(for: .event)
+            .first(where: { $0.title == calendarName })
+    }
+
     // MARK: - Entry Parsing (Backward Compatibility)
 
     /// Parses a calendar event into a TimeEntry, handling both new and legacy formats.
     /// New format: notes contain "Project:" line
     /// Legacy format: title is "Project - Description"
+    func parseTimeEntryPublic(from event: EKEvent) -> TimeEntry {
+        return parseTimeEntry(from: event)
+    }
+
     private func parseTimeEntry(from event: EKEvent) -> TimeEntry {
 
         // Try to parse new structured format from notes
@@ -304,14 +344,14 @@ class CalendarManager: ObservableObject {
 
     // MARK: - Month Summary
 
-    /// Builds a MonthSummary for the current calendar month.
+    /// Builds a MonthSummary for the specified calendar month (or current month if nil).
     /// Shows every Mon–Sun week that overlaps the month (skipping empty past weeks).
-    func getMonthSummary() async -> MonthSummary {
-        let today = Date()
+    func getMonthSummary(for date: Date? = nil) async -> MonthSummary {
+        let targetDate = date ?? Date()
         let cal = Calendar.current
 
-        // 1st of current month (midnight)
-        let monthStart = configEventDate(for: today)
+        // 1st of target month (midnight)
+        let monthStart = configEventDate(for: targetDate)
 
         // First Monday on or after the 1st of the month
         let msWeekday = cal.dateComponents([.weekday], from: monthStart).weekday ?? 1
@@ -323,13 +363,14 @@ class CalendarManager: ObservableObject {
         }
         let firstWeekStart = cal.startOfDay(for: cal.date(byAdding: .day, value: daysToMonday, to: monthStart)!)
 
-        // Monday of the current week
+        // Monday of the actual current week (for determining which week is "current")
+        let today = Date()
         let todayWeekday = cal.dateComponents([.weekday], from: today).weekday ?? 1
         let daysToThisMonday = (todayWeekday == 1) ? -6 : (2 - todayWeekday)
         let currentWeekStart = cal.startOfDay(for: cal.date(byAdding: .day, value: daysToThisMonday, to: today)!)
 
         // Load rate map once for the whole month
-        let config = loadMonthConfig(for: today)
+        let config = loadMonthConfig(for: targetDate)
         let rateMap: [String: Double?] = config.map {
             Dictionary(uniqueKeysWithValues: $0.projects.map { ($0.name, $0.hourlyRate) })
         } ?? [:]
@@ -349,22 +390,26 @@ class CalendarManager: ObservableObject {
                 continue
             }
 
-            // Aggregate by project
-            var projectMap: [String: (actual: TimeInterval, rounded: TimeInterval, count: Int)] = [:]
+            // Aggregate by project and collect individual entries
+            var projectMap: [String: (actual: TimeInterval, rounded: TimeInterval, count: Int, entries: [TimeEntry])] = [:]
             for entry in entries {
                 if var ex = projectMap[entry.project] {
                     ex.actual  += entry.duration
                     ex.rounded += entry.roundedDuration
                     ex.count   += 1
+                    ex.entries.append(entry)
                     projectMap[entry.project] = ex
                 } else {
-                    projectMap[entry.project] = (entry.duration, entry.roundedDuration, 1)
+                    projectMap[entry.project] = (entry.duration, entry.roundedDuration, 1, [entry])
                 }
             }
 
             var summaries = projectMap
-                .map { ProjectSummary(projectName: $0.key, totalDuration: $0.value.actual,
-                                      totalRoundedDuration: $0.value.rounded, entryCount: $0.value.count) }
+                .map { ProjectSummary(projectName: $0.key,
+                                      totalDuration: $0.value.actual,
+                                      totalRoundedDuration: $0.value.rounded,
+                                      entryCount: $0.value.count,
+                                      entries: $0.value.entries.sorted { $0.startDate < $1.startDate }) }
                 .sorted { $0.totalRoundedDuration > $1.totalRoundedDuration }
 
             summaries = summaries.map { s in

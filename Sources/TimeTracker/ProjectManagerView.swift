@@ -10,10 +10,12 @@ import SwiftUI
 
 struct ProjectManagerView: View {
     @ObservedObject var calendarManager: CalendarManager
+    let backupManager: BackupManager?
     @Environment(\.dismiss) var dismiss
 
     @State private var projects: [ProjectDefinition] = []
     @State private var isSaving = false
+    @State private var backupStatus: String? = nil
 
     private var monthTitle: String {
         let formatter = DateFormatter()
@@ -63,33 +65,52 @@ struct ProjectManagerView: View {
             Divider()
 
             // Footer
-            HStack(spacing: 12) {
-                Button(action: addProject) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                        Text("Add Project")
+            VStack(spacing: 4) {
+                if let status = backupStatus {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundColor(.tendDark.opacity(0.5))
+                }
+
+                HStack(spacing: 12) {
+                    Button(action: addProject) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                            Text("Add Project")
+                        }
+                        .font(.caption)
                     }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.tendBrown)
+
+                    Button(action: performBackup) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.doc")
+                            Text("Backup")
+                        }
+                        .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.tendGold)
+                    .help("Export all data to CSV in ~/Documents/Tend Backups")
+
+                    Spacer()
+
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.tendDark.opacity(0.7))
                     .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.tendBrown)
 
-                Spacer()
-
-                Button("Cancel") {
-                    dismiss()
+                    Button(action: save) {
+                        Text(isSaving ? "Saving…" : "Save")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.tendBrown)
+                    .controlSize(.small)
+                    .disabled(isSaving)
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(.tendDark.opacity(0.7))
-                .font(.caption)
-
-                Button(action: save) {
-                    Text(isSaving ? "Saving…" : "Save")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.tendBrown)
-                .controlSize(.small)
-                .disabled(isSaving)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -118,6 +139,20 @@ struct ProjectManagerView: View {
                 isSaving = false
                 dismiss()
             }
+        }
+    }
+
+    private func performBackup() {
+        guard let backup = backupManager else {
+            backupStatus = "Backup unavailable"
+            return
+        }
+
+        let success = backup.performBackup()
+        backupStatus = success ? "✓ Backup saved" : "⚠️ Backup failed"
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            backupStatus = nil
         }
     }
 }
