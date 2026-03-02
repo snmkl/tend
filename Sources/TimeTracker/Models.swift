@@ -9,7 +9,7 @@ import Foundation
 
 // MARK: - Formatting Utilities
 
-private extension TimeInterval {
+extension TimeInterval {
     func formattedHourMinutes() -> String {
         let totalMinutes = Int(self) / 60
         let hours = totalMinutes / 60
@@ -58,6 +58,7 @@ struct ProjectSummary {
     let totalRoundedDuration: TimeInterval
     let entryCount: Int
     var hourlyRate: Double? = nil
+    var entries: [TimeEntry] = []
 
     var formattedDuration: String {
         totalDuration.formattedHourMinutes()
@@ -88,6 +89,11 @@ struct WeekBlock {
     }
 
     var formattedTotalRounded: String { totalRoundedDuration.formattedHourMinutes() }
+
+    /// ISO 8601 week number
+    var weekNumber: Int {
+        Calendar.current.component(.weekOfYear, from: weekStart)
+    }
 
     /// Compact date range, e.g. "Feb 3–9" or "Jan 27–Feb 2"
     var formattedDateRange: String {

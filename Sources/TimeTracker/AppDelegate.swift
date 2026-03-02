@@ -19,11 +19,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let timeTrackingManager = TimeTrackingManager()
     let calendarManager = CalendarManager()
     let projectHistory = ProjectHistoryManager()
-    
+    private var backupManager: BackupManager?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         requestCalendarAccess()
         setupGlobalHotkey()
+
+        // Initialize backup manager and perform daily backup if needed
+        backupManager = BackupManager(calendarManager: calendarManager)
+        backupManager?.performDailyBackupIfNeeded()
     }
     
     func applicationWillTerminate(_ notification: Notification) {
@@ -61,6 +66,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             timeTrackingManager: timeTrackingManager,
             calendarManager: calendarManager,
             projectHistory: projectHistory,
+            backupManager: backupManager,
             onStartTracking: { [weak self] project, description in
                 self?.startTracking(project: project, description: description)
             },
@@ -156,6 +162,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Refresh today's total to include the newly saved session
         calendarManager.refreshTodaysTotal()
+
+        // Perform daily backup (if due)
+        backupManager?.performDailyBackupIfNeeded()
 
         updateStatusBarDisplay()
         updatePopoverContent()

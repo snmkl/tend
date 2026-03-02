@@ -22,6 +22,7 @@ struct PopoverContentView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
     @ObservedObject var calendarManager: CalendarManager
     @ObservedObject var projectHistory: ProjectHistoryManager
+    let backupManager: BackupManager?
 
     let onStartTracking: (String, String) -> Void
     let onStopTracking: () -> Void
@@ -87,7 +88,7 @@ struct PopoverContentView: View {
         .frame(width: 280)
         .background(Color.tendBeige)
         .sheet(isPresented: $showProjectManager) {
-            ProjectManagerView(calendarManager: calendarManager)
+            ProjectManagerView(calendarManager: calendarManager, backupManager: backupManager)
         }
     }
 }
