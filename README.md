@@ -1,169 +1,53 @@
-# TimeTracker
+# Tend
 
-A lightweight macOS menu bar app that tracks time spent on tasks and logs them to Apple Calendar.
-
-## Features
-
-- **Menu Bar Only**: Lives in your menu bar with no dock icon
-- **Simple Tracking**: Enter a task name, click Start, click Stop when done
-- **Live Display**: Menu bar shows elapsed time and task name
-- **Dedicated Calendar**: All entries go to a separate "Time Tracker" calendar
-- **iCloud Sync**: If using iCloud, entries sync across all your devices
-
-## Screenshot
-
-```
-Menu Bar (idle):     ⏱
-Menu Bar (tracking): ⏱ Writing docs 01:23:45
-
-┌─────────────────────────────┐
-│ Start Tracking              │
-│ ┌─────────────────────────┐ │
-│ │ What are you working on?│ │
-│ └─────────────────────────┘ │
-│                   [▶ Start] │
-├─────────────────────────────┤
-│                       Quit  │
-└─────────────────────────────┘
-```
+macOS menu bar app for tracking billable time. Entries save to a dedicated Apple Calendar. No dock icon, no accounts, no cloud service.
 
 ## Requirements
 
-- macOS 13.0 (Ventura) or later
-- Xcode Command Line Tools
+- macOS 13.0+
+- Xcode Command Line Tools (`xcode-select --install`)
 
-## Building (No Xcode Required)
-
-### 1. Install Command Line Tools
+## Build
 
 ```bash
-xcode-select --install
+make run       # build and launch
+make install   # build release → /Applications
+make help      # all targets
 ```
 
-### 2. Build and Run
+## Usage
 
-```bash
-make run
-```
+1. Click the menu bar icon
+2. Pick a project (tab to autocomplete), enter a description
+3. Start — the menu bar shows the running timer
+4. Stop & Save — entry written to the **Tend** calendar in Calendar.app
 
-### Other Make Targets
+## Features
 
-```bash
-make              # Build debug version
-make release      # Build optimized release
-make run          # Build and launch
-make run-foreground  # Run in terminal (see logs)
-make install      # Build release and copy to /Applications
-make uninstall    # Remove from /Applications
-make clean        # Remove build directory
-make check        # Verify prerequisites
-make help         # Show all targets
-```
+- **Project autocomplete** — history of 20 recent projects, fuzzy-matched, tab to select
+- **30-min billing rounding** — each entry rounds up independently; weekly view shows both rounded and actual
+- **Monthly summary** — week-by-week breakdown with per-project totals and entry drill-down
+- **Hourly rates** — set per-project rates via [settings]; billing totals appear alongside time
+- **CSV backup** — export all entries from [settings]
+- **Calendar-native** — entries live in a "Tend" calendar, visible and editable in Calendar.app
 
-## How It Works
+## Calendar
 
-1. **Click ⏱** in the menu bar
-2. **Type a task name** (e.g., "Writing documentation")
-3. **Press Enter or click Start**
-4. Work on your task - the menu bar shows: `⏱ Writing doc... 00:45:32`
-5. **Click ⏱ again** when done
-6. **Click "Stop & Save"**
-7. Your time entry appears in the **Time Tracker** calendar
+Creates a calendar named **Tend** on first run. Prefers iCloud (syncs across devices), falls back to local. Each event stores project, description, and duration in its notes for reliable re-parsing.
 
-## Calendar Integration
+If calendar access is denied: System Settings → Privacy & Security → Calendars → enable Tend.
 
-### Dedicated Calendar
-
-TimeTracker automatically creates and uses a calendar named **"Time Tracker"**. This keeps your time entries separate from your personal/work events.
-
-The calendar:
-- Is created automatically on first use
-- Prefers iCloud (syncs to all devices)
-- Falls back to local storage if iCloud unavailable
-- Appears in Calendar.app with a blue color
-
-### Viewing Your Entries
-
-Open **Calendar.app** and look for the "Time Tracker" calendar in the sidebar. Each entry shows:
-- **Title**: Your task name
-- **Time**: Start and end time
-- **Notes**: Duration information
-
-### Changing Calendar Name
-
-Edit `Sources/TimeTracker/CalendarManager.swift`:
-```swift
-private let calendarName = "Time Tracker"  // Change this
-```
-
-## Project Structure
+## Structure
 
 ```
-TimeTracker/
-├── Makefile                    # Build system
-├── CLAUDE.md                   # Guide for Claude Code
-├── README.md                   # This file
-├── Sources/
-│   └── TimeTracker/
-│       ├── main.swift                  # Entry point
-│       ├── AppDelegate.swift           # Menu bar management
-│       ├── TimeTrackingManager.swift   # Timer logic
-│       ├── CalendarManager.swift       # EventKit integration
-│       └── PopoverContentView.swift    # SwiftUI UI
-└── Resources/
-    ├── Info.plist              # App configuration
-    └── TimeTracker.entitlements # Calendar permissions
+Sources/TimeTracker/
+  main.swift                # entry point
+  AppDelegate.swift         # menu bar, popover, wires managers
+  TimeTrackingManager.swift # timer state
+  CalendarManager.swift     # EventKit: save, parse, query, summarise
+  Models.swift              # TimeEntry, ProjectSummary, ProjectHistoryManager
+  PopoverContentView.swift  # root UI
+  ProjectInputView.swift    # project + description fields
+  WeeklySummaryView.swift   # monthly/weekly breakdown
+  ProjectManagerView.swift  # settings sheet: projects, rates, backup
 ```
-
-## Troubleshooting
-
-### "Calendar access denied"
-
-1. Go to **System Settings** → **Privacy & Security** → **Calendars**
-2. Enable **TimeTracker**
-3. Restart the app
-
-### Time entries not appearing
-
-1. Open **Calendar.app**
-2. Check the sidebar for "Time Tracker" calendar
-3. Make sure it's checked/visible
-4. Check **View** → **Show All-Day Events** if entries span days
-
-### App not in menu bar
-
-1. Check Activity Monitor for "TimeTracker"
-2. Try running directly: `./build/TimeTracker.app/Contents/MacOS/TimeTracker`
-3. Check Console.app for errors
-
-### Build errors
-
-```bash
-# Check all prerequisites at once
-make check
-
-# Or manually:
-xcode-select --install      # Install Command Line Tools
-sw_vers -productVersion     # Check macOS version (need 13.0+)
-swift --version             # Check Swift
-```
-
-## Technical Notes
-
-- Uses EventKit for calendar access
-- Timer accuracy maintained through Date-based calculation (survives sleep/wake)
-- State persisted to UserDefaults for crash recovery
-- Universal binary (Intel + Apple Silicon)
-
-## License
-
-MIT License - do whatever you want with it.
-
-## Contributing
-
-Feel free to modify! Some ideas:
-- [ ] Keyboard shortcuts for start/stop
-- [ ] Recent tasks dropdown
-- [ ] Today's total time in menu bar
-- [ ] Pomodoro timer mode
-- [ ] Export to CSV
