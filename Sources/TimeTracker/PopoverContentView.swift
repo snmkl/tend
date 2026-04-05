@@ -2,33 +2,79 @@
 //  PopoverContentView.swift
 //  Tend
 //
-//  The main view displayed in the popover when clicking the menu bar item.
-//  Shows either the start tracking form or the current tracking status.
-//
 
 import SwiftUI
+import AppKit
 
-// MARK: - Tend Color Palette
-//
-// Rules:
-//  • Never apply .opacity() to text colors — pick the right semantic color.
-//  • Use tendActive (green) exclusively for live-tracking state.
-//  • tendBilling (amber) is for monetary amounts only.
+// MARK: - Brutalist Color Palette (dark)
 
 extension Color {
-    // Background
-    static let tendBeige = Color(red: 0.957, green: 0.949, blue: 0.937)   // #F4F2EF warm off-white
+    // Text
+    static let bText      = Color.white
+    static let bTextDim   = Color(white: 0.72)
 
-    // Text hierarchy
-    static let tendDark      = Color(red: 0.102, green: 0.090, blue: 0.078) // #1A1714  primary
-    static let tendSecondary = Color(red: 0.420, green: 0.392, blue: 0.376) // #6B6460  secondary
-    static let tendTertiary  = Color(red: 0.620, green: 0.596, blue: 0.580) // #9E9894  tertiary / past data
+    // Accent (live tracking only)
+    static let bRed       = Color(red: 1.0, green: 0.22, blue: 0.22)
 
-    // Accents
-    static let tendBrown  = Color(red: 0.420, green: 0.310, blue: 0.196)    // #6B4F32  numbers & CTA buttons
-    static let tendActive = Color(red: 0.157, green: 0.655, blue: 0.271)    // #28A745  live tracking
-    static let tendGold   = Color(red: 0.769, green: 0.498, blue: 0.090)    // #C47F17  billing amounts
+    // UI chrome
+    static let bBorder    = Color(white: 0.36)
+    static let bInputBg   = Color(white: 0.14)
+
+    // Background gradient stops  #3A4A43 → #3A494A → #3A414A
+    static let bGradTop    = Color(red: 58/255, green: 74/255, blue: 67/255)
+    static let bGradMid    = Color(red: 58/255, green: 73/255, blue: 74/255)
+    static let bGradBottom = Color(red: 58/255, green: 65/255, blue: 74/255)
 }
+
+// MARK: - Grain overlay
+
+struct GrainOverlay: View {
+    private static let image: NSImage = makeGrainImage()
+
+    var body: some View {
+        Image(nsImage: Self.image)
+            .resizable(resizingMode: .tile)
+    }
+
+    private static func makeGrainImage() -> NSImage {
+        let side = 256
+        let bytesPerRow = side * 4
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+
+        // Deterministic LCG noise — no randomness per render
+        var seed: UInt32 = 0xDEADBEEF
+        func next() -> UInt8 {
+            seed = seed &* 1664525 &+ 1013904223
+            return UInt8(seed >> 24)
+        }
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let v = next()
+            let a = next() & 0x28   // max alpha ~40 → subtle grain
+            pixels[i]     = v
+            pixels[i + 1] = v
+            pixels[i + 2] = v
+            pixels[i + 3] = a
+        }
+
+        guard
+            let provider = CGDataProvider(data: Data(pixels) as CFData),
+            let cgImg = CGImage(
+                width: side, height: side,
+                bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil, shouldInterpolate: false,
+                intent: .defaultIntent)
+        else { return NSImage() }
+
+        return NSImage(cgImage: cgImg, size: CGSize(width: side, height: side))
+    }
+}
+
+// MARK: - Popover root
 
 struct PopoverContentView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
@@ -70,9 +116,9 @@ struct PopoverContentView: View {
 
             HStack {
                 Button(action: { showProjectManager = true }) {
-                    Image(systemName: "gearshape")
-                        .foregroundColor(.tendTertiary)
-                        .font(.system(size: 13))
+                    Text("[settings]")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                 }
                 .buttonStyle(.plain)
                 .help("Manage Projects  ⌘,")
@@ -81,18 +127,30 @@ struct PopoverContentView: View {
                 Spacer()
 
                 Button(action: onQuit) {
-                    Text("Quit")
-                        .foregroundColor(.tendTertiary)
-                        .font(.caption)
+                    Text("quit")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("q", modifiers: .command)
             }
             .padding(.top, 10)
         }
-        .padding(14)
-        .frame(width: 320)
-        .background(Color.tendBeige)
+        .padding(18)
+        .frame(width: 360)
+        .background(
+            ZStack {
+                LinearGradient(
+                    colors: [.bGradTop, .bGradMid, .bGradBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                GrainOverlay()
+                    .blendMode(.overlay)
+                    .opacity(0.45)
+            }
+            .ignoresSafeArea()
+        )
         .sheet(isPresented: $showProjectManager) {
             ProjectManagerView(calendarManager: calendarManager, backupManager: backupManager)
         }
@@ -100,7 +158,7 @@ struct PopoverContentView: View {
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.tendTertiary.opacity(0.35))
+            .fill(Color.bBorder)
             .frame(height: 1)
     }
 }
@@ -116,34 +174,32 @@ struct TrackingStatusView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(timeTrackingManager.currentProject)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.tendSecondary)
+            Text(timeTrackingManager.currentProject.uppercased())
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundColor(.bTextDim)
                 .lineLimit(1)
 
             Text(timeTrackingManager.currentTaskName)
-                .font(.subheadline)
-                .fontWeight(.medium)
+                .font(.system(size: 15, design: .monospaced))
                 .lineLimit(2)
-                .foregroundColor(.tendDark)
+                .foregroundColor(.bText)
 
             Text(displayTime)
-                .font(.system(size: 34, weight: .light, design: .monospaced))
+                .font(.system(size: 40, weight: .regular, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .center)
-                .foregroundColor(.tendActive)
-                .padding(.vertical, 4)
+                .foregroundColor(.bRed)
+                .padding(.vertical, 6)
 
             Button(action: onStopTracking) {
-                HStack(spacing: 5) {
-                    Image(systemName: "stop.fill")
-                    Text("Stop & Save")
+                ZStack {
+                    Rectangle().fill(Color.white)
+                    Text("STOP & SAVE")
+                        .font(.system(size: 14, weight: .regular, design: .monospaced))
+                        .foregroundColor(.black)
                 }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.tendBrown)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)
             .help("Stop & Save  ⌘↩")
         }
@@ -170,34 +226,23 @@ struct TodayStatsView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("TODAY")
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(1.5)
-                .foregroundColor(.tendTertiary)
+                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .foregroundColor(.bTextDim)
+            Text(formatDuration(calendarManager.todaysTotalTime))
+                .font(.system(size: 14, weight: .regular, design: .monospaced))
+                .foregroundColor(.bText)
 
-            HStack(alignment: .lastTextBaseline) {
-                Text(formatDuration(calendarManager.todaysTotalTime))
-                    .font(.system(size: 30, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.tendBrown)
+            Spacer()
 
-                Spacer()
-
-                if timeTrackingManager.isTracking, let current = currentSessionTime {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        HStack(spacing: 3) {
-                            Circle()
-                                .fill(Color.tendActive)
-                                .frame(width: 6, height: 6)
-                            Text("+\(formatDuration(current))")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.tendActive)
-                        }
-                        Text("→ \(formatDuration(projectedTotal))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.tendSecondary)
-                    }
-                }
+            if timeTrackingManager.isTracking, let current = currentSessionTime {
+                Text("+\(formatDuration(current))")
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bRed)
+                Text("→ \(formatDuration(projectedTotal))")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
             }
         }
     }

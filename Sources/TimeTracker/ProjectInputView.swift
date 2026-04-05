@@ -12,7 +12,7 @@ struct ProjectInputView: View {
     @State private var projectName    = ""
     @State private var description    = ""
     @State private var highlightedIdx: Int? = nil
-    @State private var projectFieldFocused = false  // drives list visibility
+    @State private var projectFieldFocused = false
     @FocusState private var descriptionFocused: Bool
 
     @ObservedObject var calendarManager: CalendarManager
@@ -35,7 +35,6 @@ struct ProjectInputView: View {
         }
     }
 
-    // List is visible only while the project field has focus
     private var showList: Bool { projectFieldFocused && !listRows.isEmpty }
 
     private var canStart: Bool {
@@ -47,18 +46,24 @@ struct ProjectInputView: View {
         VStack(alignment: .leading, spacing: 8) {
 
             // ── Project filter + list ──────────────────────────────
-            VStack(alignment: .leading, spacing: 4) {
-                KeyboardAwareTextField(
-                    text: $projectName,
-                    placeholder: "Project…",
-                    autoFocus: true,
-                    onNavigateUp:   navigateUp,
-                    onNavigateDown: navigateDown,
-                    onTabKey:       selectAndAdvance,
-                    onSubmit:       selectAndAdvance,
-                    onFocusChange:  { projectFieldFocused = $0 }
-                )
-                .frame(maxWidth: .infinity, minHeight: 24)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .leading) {
+                    Color.bInputBg
+                    KeyboardAwareTextField(
+                        text: $projectName,
+                        placeholder: "Project…",
+                        isFlat: true,
+                        autoFocus: true,
+                        onNavigateUp:   navigateUp,
+                        onNavigateDown: navigateDown,
+                        onTabKey:       selectAndAdvance,
+                        onSubmit:       selectAndAdvance,
+                        onFocusChange:  { projectFieldFocused = $0 }
+                    )
+                    .padding(.horizontal, 8)
+                }
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
                 .onChange(of: projectName) { _ in highlightedIdx = nil }
 
                 if showList {
@@ -70,41 +75,48 @@ struct ProjectInputView: View {
                         }
                     }
                     .frame(maxHeight: 112)
-                    .background(Color.white.opacity(0.65))
-                    .cornerRadius(6)
+                    .background(Color.bInputBg)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.tendTertiary.opacity(0.5), lineWidth: 1)
+                        Rectangle()
+                            .stroke(Color.bBorder, lineWidth: 1)
+                            .padding(.top, -1)
                     )
                 }
             }
 
             // ── Description ───────────────────────────────────────
-            KeyboardAwareTextField(
-                text: $description,
-                placeholder: "What are you working on?",
-                autoFocus: false,
-                onTabKey:  startIfValid,
-                onSubmit:  startIfValid
-            )
-            .frame(maxWidth: .infinity, minHeight: 24)
-            .focused($descriptionFocused)
+            ZStack(alignment: .leading) {
+                Color.bInputBg
+                KeyboardAwareTextField(
+                    text: $description,
+                    placeholder: "What are you working on?",
+                    isFlat: true,
+                    autoFocus: false,
+                    onTabKey:  startIfValid,
+                    onSubmit:  startIfValid
+                )
+                .padding(.horizontal, 8)
+                .focused($descriptionFocused)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
 
             // ── Start button ──────────────────────────────────────
             Button(action: startIfValid) {
-                Text("Start Tracking")
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
+                ZStack {
+                    Rectangle().fill(canStart ? Color.white : Color(white: 0.30))
+                    Text("START")
+                        .font(.system(size: 14, weight: .regular, design: .monospaced))
+                        .foregroundColor(canStart ? .black : Color(white: 0.55))
+                }
+                .frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.tendBrown)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .disabled(!canStart)
             .keyboardShortcut(.return, modifiers: [.command])
         }
         .onAppear {
             calendarManager.refreshCurrentMonthProjects()
-            // autoFocus means the project field will receive focus immediately
             projectFieldFocused = true
         }
     }
@@ -115,13 +127,14 @@ struct ProjectInputView: View {
         Button(action: { select(name) }) {
             HStack {
                 Text(name)
-                    .font(.callout)
-                    .foregroundColor(.tendDark)
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundColor(highlighted ? .black : .white)
                 Spacer()
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(highlighted ? Color.tendBrown.opacity(0.10) : Color.clear)
+            .padding(.vertical, 5)
+            .background(highlighted ? Color.white : Color.clear)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -151,7 +164,6 @@ struct ProjectInputView: View {
     private func select(_ name: String) {
         projectName    = name
         highlightedIdx = nil
-        // Moving focus away closes the list via onFocusChange
         DispatchQueue.main.async { descriptionFocused = true }
     }
 
