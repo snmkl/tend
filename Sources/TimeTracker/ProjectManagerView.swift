@@ -29,7 +29,7 @@ struct ProjectManagerView: View {
             HStack {
                 Text("Projects — \(monthTitle)")
                     .font(.headline)
-                    .foregroundColor(.tendDark)
+                    .foregroundColor(.primary)
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -43,7 +43,7 @@ struct ProjectManagerView: View {
                     Spacer()
                     Text("No projects yet. Add one below.")
                         .font(.caption)
-                        .foregroundColor(.tendSecondary)
+                        .foregroundColor(.secondary)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -69,7 +69,7 @@ struct ProjectManagerView: View {
                 if let status = backupStatus {
                     Text(status)
                         .font(.caption2)
-                        .foregroundColor(.tendSecondary)
+                        .foregroundColor(.secondary)
                 }
 
                 HStack(spacing: 12) {
@@ -81,7 +81,7 @@ struct ProjectManagerView: View {
                         .font(.caption)
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(.tendBrown)
+                    .foregroundColor(.primary)
 
                     Button(action: performBackup) {
                         HStack(spacing: 4) {
@@ -91,7 +91,7 @@ struct ProjectManagerView: View {
                         .font(.caption)
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(.tendGold)
+                    .foregroundColor(.primary)
                     .help("Export all data to CSV in ~/Documents/Tend Backups")
 
                     Spacer()
@@ -100,14 +100,14 @@ struct ProjectManagerView: View {
                         dismiss()
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(.tendSecondary)
+                    .foregroundColor(.secondary)
                     .font(.caption)
 
                     Button(action: save) {
                         Text(isSaving ? "Saving…" : "Save")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.tendBrown)
+                    .tint(.primary)
                     .controlSize(.small)
                     .disabled(isSaving)
                 }
@@ -116,7 +116,7 @@ struct ProjectManagerView: View {
             .padding(.vertical, 10)
         }
         .frame(width: 380, height: 300)
-        .background(Color.tendBeige)
+        .background(Color(NSColor.windowBackgroundColor))
         .onAppear {
             loadConfig()
         }
@@ -173,7 +173,7 @@ private struct ProjectRowView: View {
 
             TextField("Project name", text: $project.name)
                 .textFieldStyle(.plain)
-                .foregroundColor(.tendDark)
+                .foregroundColor(.primary)
                 .font(.callout)
 
             Spacer()
@@ -183,16 +183,16 @@ private struct ProjectRowView: View {
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
-                    .foregroundColor(.tendDark)
+                    .foregroundColor(.primary)
                     .font(.callout)
                 Text("/hr")
                     .font(.caption2)
-                    .foregroundColor(.tendSecondary)
+                    .foregroundColor(.secondary)
             }
 
             Button(action: onDelete) {
                 Image(systemName: "minus.circle")
-                    .foregroundColor(.tendTertiary)
+                    .foregroundColor(.secondary)
                     .font(.caption)
             }
             .buttonStyle(.plain)
