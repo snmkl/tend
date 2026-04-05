@@ -14,26 +14,46 @@ import SwiftUI
 
 struct KeyboardAwareTextField: NSViewRepresentable {
     @Binding var text: String
-    var placeholder:   String       = ""
-    var autoFocus:     Bool         = false
-    var onNavigateUp:  () -> Void   = {}
-    var onNavigateDown: () -> Void  = {}
-    var onTabKey:      () -> Void   = {}
-    var onSubmit:      () -> Void   = {}
-    var onFocusChange: (Bool) -> Void = { _ in }
+    var placeholder:    String       = ""
+    var isFlat:         Bool         = false   // borderless, for custom SwiftUI border
+    var autoFocus:      Bool         = false
+    var onNavigateUp:   () -> Void   = {}
+    var onNavigateDown: () -> Void   = {}
+    var onTabKey:       () -> Void   = {}
+    var onSubmit:       () -> Void   = {}
+    var onFocusChange:  (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
-        field.delegate          = context.coordinator
-        field.placeholderString = placeholder
-        field.bezelStyle        = .roundedBezel
-        field.focusRingType     = .default
-        field.font              = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
-        // Always light — popover background is always tendBeige
-        field.appearance        = NSAppearance(named: .aqua)
-        field.textColor         = .black
+        field.delegate   = context.coordinator
+        field.appearance = NSAppearance(named: .aqua)
+        field.textColor  = .white
+        field.font = NSFont.monospacedSystemFont(
+            ofSize: NSFont.systemFontSize(for: .regular),
+            weight: .regular
+        )
+
+        // Gray placeholder text in monospaced font
+        field.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .foregroundColor: NSColor(white: 0.45, alpha: 1),
+                .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize(for: .regular), weight: .regular)
+            ]
+        )
+
+        if isFlat {
+            field.isBordered      = false
+            field.isBezeled       = false
+            field.drawsBackground = false
+            field.backgroundColor = .clear
+            field.focusRingType   = .none
+        } else {
+            field.bezelStyle    = .roundedBezel
+            field.focusRingType = .default
+        }
 
         if autoFocus {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -45,7 +65,7 @@ struct KeyboardAwareTextField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         if field.stringValue != text { field.stringValue = text }
-        field.textColor         = .black
+        field.textColor = .white
         context.coordinator.parent = self
     }
 
@@ -63,7 +83,6 @@ struct KeyboardAwareTextField: NSViewRepresentable {
         func controlTextDidBeginEditing(_ obj: Notification) { parent.onFocusChange(true) }
         func controlTextDidEndEditing(_ obj: Notification)   { parent.onFocusChange(false) }
 
-        // This is the correct interception point — fires while field editor is active
         func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy selector: Selector) -> Bool {
             switch selector {

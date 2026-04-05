@@ -371,11 +371,13 @@ class CalendarManager: ObservableObject {
             Dictionary(uniqueKeysWithValues: $0.projects.map { ($0.name, $0.hourlyRate) })
         } ?? [:]
 
-        // Iterate week by week from firstWeekStart through currentWeekStart
+        // Iterate week by week from firstWeekStart through currentWeekStart,
+        // but never past the end of the target month.
+        let nextMonthStart = cal.date(byAdding: .month, value: 1, to: monthStart)!
         var weekBlocks: [WeekBlock] = []
         var weekStart = firstWeekStart
 
-        while weekStart <= currentWeekStart {
+        while weekStart <= currentWeekStart && weekStart < nextMonthStart {
             let weekEnd = cal.date(byAdding: .day, value: 7, to: weekStart)!
             let isCurrent = weekStart == currentWeekStart
             let entries = getEntriesForRange(start: weekStart, end: weekEnd)

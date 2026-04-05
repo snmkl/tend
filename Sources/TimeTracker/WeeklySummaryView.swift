@@ -11,7 +11,7 @@ struct WeeklySummaryView: View {
     @ObservedObject var calendarManager: CalendarManager
     @State private var summary: MonthSummary?
     @State private var expandedWeeks: Set<Date> = []
-    @State private var expandedProjects: Set<String> = [] // Format: "weekStart-projectName"
+    @State private var expandedProjects: Set<String> = []
     @State private var viewingMonth: Date = Date()
 
     private var isViewingCurrentMonth: Bool {
@@ -46,24 +46,23 @@ struct WeeklySummaryView: View {
     // MARK: - Month header
 
     private func monthHeader(_ s: MonthSummary) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Button(action: previousMonth) {
-                Image(systemName: "chevron.left")
-                    .font(.caption)
-                    .foregroundColor(.tendSecondary)
+                Text("<")
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bText)
             }
             .buttonStyle(.plain)
 
-            Text(s.formattedMonth)
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundColor(.tendDark)
+            Text(s.formattedMonth.uppercased())
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundColor(.bText)
 
             if !isViewingCurrentMonth {
                 Button(action: nextMonth) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundColor(.tendSecondary)
+                    Text(">")
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundColor(.bText)
                 }
                 .buttonStyle(.plain)
             }
@@ -72,13 +71,12 @@ struct WeeklySummaryView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(s.formattedTotalRounded)
-                    .font(.system(.subheadline, design: .monospaced))
-                    .fontWeight(.semibold)
-                    .foregroundColor(.tendBrown)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bText)
                 if let total = s.totalBilledAmount {
                     Text(formatEuro(total))
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendGold)
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                 }
             }
         }
@@ -92,23 +90,26 @@ struct WeeklySummaryView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Button(action: { toggleWeek(week.weekStart) }) {
                 HStack(spacing: 4) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8))
-                        .foregroundColor(.tendTertiary)
-                        .frame(width: 10)
+                    Text(isExpanded ? "[-]" : "[+]")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                        .lineLimit(1)
+                        .fixedSize()
                     Text("W\(week.weekNumber)")
-                        .font(.caption)
-                        .foregroundColor(.tendTertiary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                         .frame(minWidth: 20, alignment: .leading)
                     Text(week.formattedDateRange)
-                        .font(.caption)
-                        .foregroundColor(.tendTertiary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                     Spacer()
                     Text(week.formattedTotalRounded)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendSecondary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bText)
                     billingText(week.totalBilledAmount, size: .caption2)
                 }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
                 .padding(.vertical, 2)
             }
             .buttonStyle(.plain)
@@ -134,20 +135,23 @@ struct WeeklySummaryView: View {
             Button(action: { toggleProject(projectKey) }) {
                 HStack(spacing: 4) {
                     Spacer().frame(width: 18)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8))
-                        .foregroundColor(.tendTertiary)
-                        .frame(width: 10)
+                    Text(isExpanded ? "[-]" : "[+]")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                        .lineLimit(1)
+                        .fixedSize()
                     Text(proj.projectName)
-                        .font(.caption)
-                        .foregroundColor(.tendSecondary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bText)
                         .lineLimit(1)
                     Spacer()
                     Text(proj.formattedRoundedDuration)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendSecondary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bText)
                     billingText(proj.billedAmount, size: .caption2)
                 }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -157,7 +161,7 @@ struct WeeklySummaryView: View {
                         taskRow(proj.entries[idx], rate: proj.hourlyRate)
                     }
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 38)
             }
         }
     }
@@ -168,19 +172,15 @@ struct WeeklySummaryView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Text("W\(week.weekNumber)")
-                    .font(.caption)
-                    .foregroundColor(.tendTertiary)
-                Text("this week")
-                    .font(.caption)
-                    .foregroundColor(.tendTertiary)
-                Text(week.formattedDateRange)
-                    .font(.caption)
-                    .foregroundColor(.tendTertiary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+                Text("THIS WEEK")
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bText)
                 Spacer()
                 Text(week.formattedTotalRounded)
-                    .font(.system(.callout, design: .monospaced))
-                    .fontWeight(.semibold)
-                    .foregroundColor(.tendBrown)
+                    .font(.system(size: 15, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bText)
                 billingText(week.totalBilledAmount, size: .caption)
             }
 
@@ -204,20 +204,23 @@ struct WeeklySummaryView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Button(action: { toggleProject(projectKey) }) {
                 HStack(spacing: 4) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8))
-                        .foregroundColor(.tendTertiary)
-                        .frame(width: 10)
+                    Text(isExpanded ? "[-]" : "[+]")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                        .lineLimit(1)
+                        .fixedSize()
                     Text(proj.projectName)
-                        .font(.callout)
-                        .foregroundColor(.tendDark)
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                        .foregroundColor(.bText)
                         .lineLimit(1)
                     Spacer()
                     Text(proj.formattedRoundedDuration)
-                        .font(.system(.callout, design: .monospaced))
-                        .foregroundColor(.tendBrown)
+                        .font(.system(size: 14, weight: .regular, design: .monospaced))
+                        .foregroundColor(.bText)
                     billingText(proj.billedAmount, size: .caption)
                 }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -227,7 +230,7 @@ struct WeeklySummaryView: View {
                         taskRow(proj.entries[idx], rate: proj.hourlyRate)
                     }
                 }
-                .padding(.leading, 14)
+                .padding(.leading, 24)
             }
         }
     }
@@ -242,20 +245,20 @@ struct WeeklySummaryView: View {
 
         return HStack(spacing: 4) {
             Text("·")
-                .font(.caption)
-                .foregroundColor(.tendTertiary)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(.bTextDim)
             Text(entry.description)
-                .font(.caption)
-                .foregroundColor(.tendSecondary)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(.bTextDim)
                 .lineLimit(1)
             Spacer()
             Text(entry.roundedDuration.formattedHourMinutes())
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundColor(.tendTertiary)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(.bText)
             if let amount = billedAmount {
                 Text(formatEuro(amount))
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(.tendGold)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bTextDim)
                     .frame(minWidth: 40, alignment: .trailing)
             } else {
                 Text("").frame(minWidth: 40)
@@ -270,7 +273,9 @@ struct WeeklySummaryView: View {
         if let a = amount {
             Text(formatEuro(a))
                 .font(size)
-                .foregroundColor(.tendGold)
+                .monospaced()
+                .fontWeight(.regular)
+                .foregroundColor(.bTextDim)
                 .frame(minWidth: 40, alignment: .trailing)
         } else {
             Text("").frame(minWidth: 40)
@@ -279,7 +284,7 @@ struct WeeklySummaryView: View {
 
     private var thinDivider: some View {
         Rectangle()
-            .fill(Color.tendTertiary.opacity(0.35))
+            .fill(Color.bBorder)
             .frame(height: 1)
     }
 
