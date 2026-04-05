@@ -2,51 +2,38 @@
 //  KeyboardAwareTextField.swift
 //  TimeTracker
 //
-//  NSTextField wrapper that intercepts ↑ ↓ and Tab before SwiftUI sees them,
-//  enabling keyboard navigation of the project suggestion list.
+//  NSTextField wrapper that intercepts ↑ ↓ Tab and Return through the
+//  NSTextFieldDelegate's doCommandBy: hook — the only path that fires
+//  while the field editor is active.
 //
 
 import AppKit
 import SwiftUI
 
-// MARK: - NSTextField subclass
-
-class NavigatingTextField: NSTextField {
-    var onNavigateUp:   (() -> Void)?
-    var onNavigateDown: (() -> Void)?
-    var onTabKey:       (() -> Void)?
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 125: onNavigateDown?()          // ↓
-        case 126: onNavigateUp?()            // ↑
-        case 48:  onTabKey?()                // Tab
-        default:  super.keyDown(with: event)
-        }
-    }
-}
-
 // MARK: - SwiftUI wrapper
 
 struct KeyboardAwareTextField: NSViewRepresentable {
     @Binding var text: String
-    var placeholder: String   = ""
-    var autoFocus: Bool       = false
-    var onNavigateUp:    () -> Void = {}
-    var onNavigateDown:  () -> Void = {}
-    var onTabKey:        () -> Void = {}
-    var onSubmit:        () -> Void = {}
-    var onFocusChange:   (Bool) -> Void = { _ in }
+    var placeholder:   String       = ""
+    var autoFocus:     Bool         = false
+    var onNavigateUp:  () -> Void   = {}
+    var onNavigateDown: () -> Void  = {}
+    var onTabKey:      () -> Void   = {}
+    var onSubmit:      () -> Void   = {}
+    var onFocusChange: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeNSView(context: Context) -> NavigatingTextField {
-        let field = NavigatingTextField()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
         field.delegate          = context.coordinator
         field.placeholderString = placeholder
         field.bezelStyle        = .roundedBezel
         field.focusRingType     = .default
         field.font              = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
+        // Always light — popover background is always tendBeige
+        field.appearance        = NSAppearance(named: .aqua)
+        field.textColor         = .black
 
         if autoFocus {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -56,15 +43,13 @@ struct KeyboardAwareTextField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NavigatingTextField, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         if field.stringValue != text { field.stringValue = text }
-        field.onNavigateUp   = onNavigateUp
-        field.onNavigateDown = onNavigateDown
-        field.onTabKey       = onTabKey
+        field.textColor         = .black
         context.coordinator.parent = self
     }
 
-    // MARK: Coordinator
+    // MARK: - Coordinator
 
     class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: KeyboardAwareTextField
@@ -78,13 +63,25 @@ struct KeyboardAwareTextField: NSViewRepresentable {
         func controlTextDidBeginEditing(_ obj: Notification) { parent.onFocusChange(true) }
         func controlTextDidEndEditing(_ obj: Notification)   { parent.onFocusChange(false) }
 
+        // This is the correct interception point — fires while field editor is active
         func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy selector: Selector) -> Bool {
-            if selector == #selector(NSResponder.insertNewline(_:)) {
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)):
+                parent.onNavigateUp()
+                return true
+            case #selector(NSResponder.moveDown(_:)):
+                parent.onNavigateDown()
+                return true
+            case #selector(NSResponder.insertTab(_:)):
+                parent.onTabKey()
+                return true
+            case #selector(NSResponder.insertNewline(_:)):
                 parent.onSubmit()
                 return true
+            default:
+                return false
             }
-            return false
         }
     }
 }

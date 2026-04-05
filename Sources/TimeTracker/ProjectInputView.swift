@@ -12,33 +12,31 @@ struct ProjectInputView: View {
     @State private var projectName    = ""
     @State private var description    = ""
     @State private var highlightedIdx: Int? = nil
+    @State private var projectFieldFocused = false  // drives list visibility
     @FocusState private var descriptionFocused: Bool
 
     @ObservedObject var calendarManager: CalendarManager
     @ObservedObject var projectHistory:  ProjectHistoryManager
     let onStartTracking: (String, String) -> Void
 
-    // Configured active projects
     private var activeProjects: [ProjectDefinition] {
         calendarManager.currentMonthProjects.filter { $0.isActive }
     }
 
-    // Rows to display: configured projects (filtered) OR history fallback
     private var listRows: [String] {
         let q = projectName.trimmingCharacters(in: .whitespaces).lowercased()
         if !activeProjects.isEmpty {
-            // Configured projects — show all when empty, filter when typing
             let names = q.isEmpty
                 ? activeProjects.map { $0.name }
                 : activeProjects.filter { $0.name.lowercased().contains(q) }.map { $0.name }
             return names
         } else {
-            // No configured projects → history suggestions
             return Array(projectHistory.getSuggestions(matching: projectName).prefix(8))
         }
     }
 
-    private var showList: Bool { !listRows.isEmpty }
+    // List is visible only while the project field has focus
+    private var showList: Bool { projectFieldFocused && !listRows.isEmpty }
 
     private var canStart: Bool {
         !projectName.trimmingCharacters(in: .whitespaces).isEmpty &&
@@ -46,10 +44,10 @@ struct ProjectInputView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
 
             // ── Project filter + list ──────────────────────────────
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 KeyboardAwareTextField(
                     text: $projectName,
                     placeholder: "Project…",
@@ -57,9 +55,10 @@ struct ProjectInputView: View {
                     onNavigateUp:   navigateUp,
                     onNavigateDown: navigateDown,
                     onTabKey:       selectAndAdvance,
-                    onSubmit:       selectAndAdvance
+                    onSubmit:       selectAndAdvance,
+                    onFocusChange:  { projectFieldFocused = $0 }
                 )
-                .frame(maxWidth: .infinity, minHeight: 22)
+                .frame(maxWidth: .infinity, minHeight: 24)
                 .onChange(of: projectName) { _ in highlightedIdx = nil }
 
                 if showList {
@@ -70,23 +69,26 @@ struct ProjectInputView: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 96)
-                    .background(Color.white.opacity(0.7))
+                    .frame(maxHeight: 112)
+                    .background(Color.white.opacity(0.65))
                     .cornerRadius(6)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.tendBrown.opacity(0.12), lineWidth: 1)
+                            .stroke(Color.tendTertiary.opacity(0.5), lineWidth: 1)
                     )
                 }
             }
 
             // ── Description ───────────────────────────────────────
-            TextField("What are you working on?", text: $description)
-                .textFieldStyle(.roundedBorder)
-                .foregroundColor(.tendDark)
-                .accentColor(.tendBrown)
-                .focused($descriptionFocused)
-                .onSubmit { startIfValid() }
+            KeyboardAwareTextField(
+                text: $description,
+                placeholder: "What are you working on?",
+                autoFocus: false,
+                onTabKey:  startIfValid,
+                onSubmit:  startIfValid
+            )
+            .frame(maxWidth: .infinity, minHeight: 24)
+            .focused($descriptionFocused)
 
             // ── Start button ──────────────────────────────────────
             Button(action: startIfValid) {
@@ -98,9 +100,12 @@ struct ProjectInputView: View {
             .tint(.tendBrown)
             .controlSize(.regular)
             .disabled(!canStart)
+            .keyboardShortcut(.return, modifiers: [.command])
         }
         .onAppear {
             calendarManager.refreshCurrentMonthProjects()
+            // autoFocus means the project field will receive focus immediately
+            projectFieldFocused = true
         }
     }
 
@@ -115,8 +120,8 @@ struct ProjectInputView: View {
                 Spacer()
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(highlighted ? Color.tendBrown.opacity(0.12) : Color.clear)
+            .padding(.vertical, 6)
+            .background(highlighted ? Color.tendBrown.opacity(0.10) : Color.clear)
         }
         .buttonStyle(.plain)
     }
@@ -146,6 +151,7 @@ struct ProjectInputView: View {
     private func select(_ name: String) {
         projectName    = name
         highlightedIdx = nil
+        // Moving focus away closes the list via onFocusChange
         DispatchQueue.main.async { descriptionFocused = true }
     }
 

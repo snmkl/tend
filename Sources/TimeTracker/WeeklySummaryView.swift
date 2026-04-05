@@ -25,11 +25,11 @@ struct WeeklySummaryView: View {
                 monthHeader(s)
 
                 if !s.pastWeeks.isEmpty {
-                    Spacer().frame(height: 4)
+                    Spacer().frame(height: 6)
                     ForEach(s.pastWeeks, id: \.weekStart) { week in
                         pastWeekSection(week)
                     }
-                    thinDivider.padding(.vertical, 4)
+                    thinDivider.padding(.vertical, 6)
                 }
 
                 if let current = s.currentWeek {
@@ -37,37 +37,33 @@ struct WeeklySummaryView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.5))
-        .cornerRadius(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.tendBrown.opacity(0.1), lineWidth: 1))
         .onAppear { load() }
+        .onChange(of: calendarManager.todaysTotalTime) { _ in
+            if isViewingCurrentMonth { load() }
+        }
     }
 
-    // MARK: - Sub-views
+    // MARK: - Month header
 
     private func monthHeader(_ s: MonthSummary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            // Previous month button
             Button(action: previousMonth) {
                 Image(systemName: "chevron.left")
-                    .font(.caption2)
-                    .foregroundColor(.tendDark.opacity(0.5))
+                    .font(.caption)
+                    .foregroundColor(.tendSecondary)
             }
             .buttonStyle(.plain)
 
             Text(s.formattedMonth)
-                .font(.callout)
+                .font(.subheadline)
                 .fontWeight(.semibold)
-                .foregroundColor(.tendDark.opacity(0.8))
+                .foregroundColor(.tendDark)
 
-            // Next month button (only show if not viewing current month)
             if !isViewingCurrentMonth {
                 Button(action: nextMonth) {
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.5))
+                        .font(.caption)
+                        .foregroundColor(.tendSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -76,7 +72,7 @@ struct WeeklySummaryView: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(s.formattedTotalRounded)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.system(.subheadline, design: .monospaced))
                     .fontWeight(.semibold)
                     .foregroundColor(.tendBrown)
                 if let total = s.totalBilledAmount {
@@ -88,35 +84,35 @@ struct WeeklySummaryView: View {
         }
     }
 
+    // MARK: - Past week row
+
     private func pastWeekSection(_ week: WeekBlock) -> some View {
         let isExpanded = expandedWeeks.contains(week.weekStart)
 
         return VStack(alignment: .leading, spacing: 2) {
-            // Week header row (tappable)
             Button(action: { toggleWeek(week.weekStart) }) {
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.3))
-                        .frame(width: 12)
+                        .font(.system(size: 8))
+                        .foregroundColor(.tendTertiary)
+                        .frame(width: 10)
                     Text("W\(week.weekNumber)")
                         .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.35))
+                        .foregroundColor(.tendTertiary)
                         .frame(minWidth: 20, alignment: .leading)
                     Text(week.formattedDateRange)
                         .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.45))
+                        .foregroundColor(.tendTertiary)
                     Spacer()
                     Text(week.formattedTotalRounded)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendBrown.opacity(0.75))
-                    billingText(week.totalBilledAmount)
+                        .foregroundColor(.tendSecondary)
+                    billingText(week.totalBilledAmount, size: .caption2)
                 }
-                .padding(.vertical, 1)
+                .padding(.vertical, 2)
             }
             .buttonStyle(.plain)
 
-            // Project breakdown (when expanded)
             if isExpanded && !week.summaries.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(week.summaries, id: \.projectName) { proj in
@@ -128,43 +124,115 @@ struct WeeklySummaryView: View {
         }
     }
 
+    // MARK: - Past week project row
+
     private func projectRow(_ proj: ProjectSummary, weekStart: Date) -> some View {
         let projectKey = "\(weekStart.timeIntervalSince1970)-\(proj.projectName)"
         let isExpanded = expandedProjects.contains(projectKey)
 
         return VStack(alignment: .leading, spacing: 2) {
-            // Project header (tappable)
             Button(action: { toggleProject(projectKey) }) {
                 HStack(spacing: 4) {
-                    Spacer().frame(width: 32) // Indent
+                    Spacer().frame(width: 18)
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.25))
+                        .font(.system(size: 8))
+                        .foregroundColor(.tendTertiary)
                         .frame(width: 10)
                     Text(proj.projectName)
                         .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.6))
+                        .foregroundColor(.tendSecondary)
                         .lineLimit(1)
                     Spacer()
                     Text(proj.formattedRoundedDuration)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendBrown.opacity(0.7))
-                    billingText(proj.billedAmount)
+                        .foregroundColor(.tendSecondary)
+                    billingText(proj.billedAmount, size: .caption2)
                 }
             }
             .buttonStyle(.plain)
 
-            // Individual tasks (when expanded)
             if isExpanded && !proj.entries.isEmpty {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(proj.entries.indices, id: \.self) { idx in
                         taskRow(proj.entries[idx], rate: proj.hourlyRate)
                     }
                 }
-                .padding(.leading, 42)
+                .padding(.leading, 28)
             }
         }
     }
+
+    // MARK: - Current week section
+
+    private func currentWeekSection(_ week: WeekBlock) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text("W\(week.weekNumber)")
+                    .font(.caption)
+                    .foregroundColor(.tendTertiary)
+                Text("this week")
+                    .font(.caption)
+                    .foregroundColor(.tendTertiary)
+                Text(week.formattedDateRange)
+                    .font(.caption)
+                    .foregroundColor(.tendTertiary)
+                Spacer()
+                Text(week.formattedTotalRounded)
+                    .font(.system(.callout, design: .monospaced))
+                    .fontWeight(.semibold)
+                    .foregroundColor(.tendBrown)
+                billingText(week.totalBilledAmount, size: .caption)
+            }
+
+            if !week.summaries.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(week.summaries, id: \.projectName) { proj in
+                        currentWeekProjectRow(proj, weekStart: week.weekStart)
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    // MARK: - Current week project row
+
+    private func currentWeekProjectRow(_ proj: ProjectSummary, weekStart: Date) -> some View {
+        let projectKey = "\(weekStart.timeIntervalSince1970)-\(proj.projectName)"
+        let isExpanded = expandedProjects.contains(projectKey)
+
+        return VStack(alignment: .leading, spacing: 2) {
+            Button(action: { toggleProject(projectKey) }) {
+                HStack(spacing: 4) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8))
+                        .foregroundColor(.tendTertiary)
+                        .frame(width: 10)
+                    Text(proj.projectName)
+                        .font(.callout)
+                        .foregroundColor(.tendDark)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(proj.formattedRoundedDuration)
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundColor(.tendBrown)
+                    billingText(proj.billedAmount, size: .caption)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded && !proj.entries.isEmpty {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(proj.entries.indices, id: \.self) { idx in
+                        taskRow(proj.entries[idx], rate: proj.hourlyRate)
+                    }
+                }
+                .padding(.leading, 14)
+            }
+        }
+    }
+
+    // MARK: - Task row
 
     private func taskRow(_ entry: TimeEntry, rate: Double?) -> some View {
         let billedAmount: Double? = {
@@ -173,21 +241,21 @@ struct WeeklySummaryView: View {
         }()
 
         return HStack(spacing: 4) {
-            Text("•")
-                .font(.caption2)
-                .foregroundColor(.tendDark.opacity(0.3))
+            Text("·")
+                .font(.caption)
+                .foregroundColor(.tendTertiary)
             Text(entry.description)
                 .font(.caption)
-                .foregroundColor(.tendDark.opacity(0.5))
+                .foregroundColor(.tendSecondary)
                 .lineLimit(1)
             Spacer()
             Text(entry.roundedDuration.formattedHourMinutes())
                 .font(.system(.caption2, design: .monospaced))
-                .foregroundColor(.tendBrown.opacity(0.6))
+                .foregroundColor(.tendTertiary)
             if let amount = billedAmount {
                 Text(formatEuro(amount))
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(.tendGold.opacity(0.8))
+                    .foregroundColor(.tendGold)
                     .frame(minWidth: 40, alignment: .trailing)
             } else {
                 Text("").frame(minWidth: 40)
@@ -195,49 +263,30 @@ struct WeeklySummaryView: View {
         }
     }
 
-    private func currentWeekProjectRow(_ proj: ProjectSummary, weekStart: Date) -> some View {
-        let projectKey = "\(weekStart.timeIntervalSince1970)-\(proj.projectName)"
-        let isExpanded = expandedProjects.contains(projectKey)
+    // MARK: - Helpers
 
-        return VStack(alignment: .leading, spacing: 2) {
-            // Project header (tappable)
-            Button(action: { toggleProject(projectKey) }) {
-                HStack(spacing: 4) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.25))
-                        .frame(width: 10)
-                    Text(proj.projectName)
-                        .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.7))
-                        .lineLimit(1)
-                    Spacer()
-                    Text(proj.formattedRoundedDuration)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.tendBrown.opacity(0.8))
-                    billingText(proj.billedAmount)
-                }
-            }
-            .buttonStyle(.plain)
-
-            // Individual tasks (when expanded)
-            if isExpanded && !proj.entries.isEmpty {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(proj.entries.indices, id: \.self) { idx in
-                        taskRow(proj.entries[idx], rate: proj.hourlyRate)
-                    }
-                }
-                .padding(.leading, 10)
-            }
+    @ViewBuilder
+    private func billingText(_ amount: Double?, size: Font) -> some View {
+        if let a = amount {
+            Text(formatEuro(a))
+                .font(size)
+                .foregroundColor(.tendGold)
+                .frame(minWidth: 40, alignment: .trailing)
+        } else {
+            Text("").frame(minWidth: 40)
         }
     }
 
-    private func toggleProject(_ projectKey: String) {
-        if expandedProjects.contains(projectKey) {
-            expandedProjects.remove(projectKey)
-        } else {
-            expandedProjects.insert(projectKey)
-        }
+    private var thinDivider: some View {
+        Rectangle()
+            .fill(Color.tendTertiary.opacity(0.35))
+            .frame(height: 1)
+    }
+
+    private func formatEuro(_ amount: Double) -> String {
+        amount.truncatingRemainder(dividingBy: 1) == 0
+            ? String(format: "€%.0f", amount)
+            : String(format: "€%.2f", amount)
     }
 
     private func toggleWeek(_ weekStart: Date) {
@@ -248,60 +297,12 @@ struct WeeklySummaryView: View {
         }
     }
 
-    private func currentWeekSection(_ week: WeekBlock) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
-                Text("W\(week.weekNumber)")
-                    .font(.caption)
-                    .foregroundColor(.tendDark.opacity(0.3))
-                Text("this week")
-                    .font(.caption)
-                    .foregroundColor(.tendDark.opacity(0.4))
-                Text(week.formattedDateRange)
-                    .font(.caption)
-                    .foregroundColor(.tendDark.opacity(0.35))
-                Spacer()
-                Text(week.formattedTotalRounded)
-                    .font(.system(.callout, design: .monospaced))
-                    .fontWeight(.medium)
-                    .foregroundColor(.tendBrown)
-                billingText(week.totalBilledAmount)
-            }
-
-            if !week.summaries.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(week.summaries, id: \.projectName) { proj in
-                        currentWeekProjectRow(proj, weekStart: week.weekStart)
-                    }
-                }
-                .padding(.top, 2)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func billingText(_ amount: Double?) -> some View {
-        if let a = amount {
-            Text(formatEuro(a))
-                .font(.system(.caption, design: .monospaced))
-                .foregroundColor(.tendGold)
-                .frame(minWidth: 40, alignment: .trailing)
+    private func toggleProject(_ projectKey: String) {
+        if expandedProjects.contains(projectKey) {
+            expandedProjects.remove(projectKey)
         } else {
-            Text("").frame(minWidth: 40)
+            expandedProjects.insert(projectKey)
         }
-    }
-
-    private var thinDivider: some View {
-        Rectangle()
-            .fill(Color.tendBrown.opacity(0.12))
-            .frame(height: 1)
-    }
-
-    /// Shows decimals only when the amount has a fractional part, e.g. "€75" or "€87.50"
-    private func formatEuro(_ amount: Double) -> String {
-        amount.truncatingRemainder(dividingBy: 1) == 0
-            ? String(format: "€%.0f", amount)
-            : String(format: "€%.2f", amount)
     }
 
     private func load() {
@@ -321,9 +322,7 @@ struct WeeklySummaryView: View {
 
     private func nextMonth() {
         guard let newMonth = Calendar.current.date(byAdding: .month, value: 1, to: viewingMonth) else { return }
-        // Don't go beyond current month
-        if Calendar.current.isDate(newMonth, equalTo: Date(), toGranularity: .month) ||
-           newMonth < Date() {
+        if Calendar.current.isDate(newMonth, equalTo: Date(), toGranularity: .month) || newMonth < Date() {
             viewingMonth = newMonth
             expandedWeeks.removeAll()
             expandedProjects.removeAll()

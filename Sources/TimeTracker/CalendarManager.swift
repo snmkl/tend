@@ -353,14 +353,10 @@ class CalendarManager: ObservableObject {
         // 1st of target month (midnight)
         let monthStart = configEventDate(for: targetDate)
 
-        // First Monday on or after the 1st of the month
+        // Monday of the week that contains the 1st of the month
+        // (may be in the previous month, e.g. April 1 is Wed → week starts March 30)
         let msWeekday = cal.dateComponents([.weekday], from: monthStart).weekday ?? 1
-        let daysToMonday: Int
-        switch msWeekday {
-        case 2:  daysToMonday = 0           // already Monday
-        case 1:  daysToMonday = 1           // Sunday → next day
-        default: daysToMonday = 9 - msWeekday  // Tue=6, Wed=5, Thu=4, Fri=3, Sat=2
-        }
+        let daysToMonday = (msWeekday == 1) ? -6 : (2 - msWeekday)
         let firstWeekStart = cal.startOfDay(for: cal.date(byAdding: .day, value: daysToMonday, to: monthStart)!)
 
         // Monday of the actual current week (for determining which week is "current")
