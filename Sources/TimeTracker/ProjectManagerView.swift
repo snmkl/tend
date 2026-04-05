@@ -43,7 +43,7 @@ struct ProjectManagerView: View {
                     Spacer()
                     Text("No projects yet. Add one below.")
                         .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.5))
+                        .foregroundColor(.tendSecondary)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -69,7 +69,7 @@ struct ProjectManagerView: View {
                 if let status = backupStatus {
                     Text(status)
                         .font(.caption2)
-                        .foregroundColor(.tendDark.opacity(0.5))
+                        .foregroundColor(.tendSecondary)
                 }
 
                 HStack(spacing: 12) {
@@ -100,7 +100,7 @@ struct ProjectManagerView: View {
                         dismiss()
                     }
                     .buttonStyle(.plain)
-                    .foregroundColor(.tendDark.opacity(0.7))
+                    .foregroundColor(.tendSecondary)
                     .font(.caption)
 
                     Button(action: save) {
@@ -183,16 +183,16 @@ private struct ProjectRowView: View {
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
-                    .foregroundColor(.tendDark.opacity(0.8))
+                    .foregroundColor(.tendDark)
                     .font(.callout)
                 Text("/hr")
                     .font(.caption2)
-                    .foregroundColor(.tendDark.opacity(0.45))
+                    .foregroundColor(.tendSecondary)
             }
 
             Button(action: onDelete) {
                 Image(systemName: "minus.circle")
-                    .foregroundColor(.tendDark.opacity(0.35))
+                    .foregroundColor(.tendTertiary)
                     .font(.caption)
             }
             .buttonStyle(.plain)

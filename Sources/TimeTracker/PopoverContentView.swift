@@ -9,13 +9,25 @@
 import SwiftUI
 
 // MARK: - Tend Color Palette
+//
+// Rules:
+//  • Never apply .opacity() to text colors — pick the right semantic color.
+//  • Use tendActive (green) exclusively for live-tracking state.
+//  • tendBilling (amber) is for monetary amounts only.
 
 extension Color {
-    static let tendBrown = Color(red: 0.42, green: 0.37, blue: 0.31)      // #6B5D4F
-    static let tendBeige = Color(red: 0.88, green: 0.86, blue: 0.82)      // More earthy, darker beige
-    static let tendGreen = Color(red: 0.48, green: 0.61, blue: 0.46)      // #7A9B76
-    static let tendDark = Color(red: 0.24, green: 0.21, blue: 0.18)       // #3E352E
-    static let tendGold = Color(red: 0.72, green: 0.58, blue: 0.42)       // #B8956A
+    // Background
+    static let tendBeige = Color(red: 0.957, green: 0.949, blue: 0.937)   // #F4F2EF warm off-white
+
+    // Text hierarchy
+    static let tendDark      = Color(red: 0.102, green: 0.090, blue: 0.078) // #1A1714  primary
+    static let tendSecondary = Color(red: 0.420, green: 0.392, blue: 0.376) // #6B6460  secondary
+    static let tendTertiary  = Color(red: 0.620, green: 0.596, blue: 0.580) // #9E9894  tertiary / past data
+
+    // Accents
+    static let tendBrown  = Color(red: 0.420, green: 0.310, blue: 0.196)    // #6B4F32  numbers & CTA buttons
+    static let tendActive = Color(red: 0.157, green: 0.655, blue: 0.271)    // #28A745  live tracking
+    static let tendGold   = Color(red: 0.769, green: 0.498, blue: 0.090)    // #C47F17  billing amounts
 }
 
 struct PopoverContentView: View {
@@ -36,14 +48,12 @@ struct PopoverContentView: View {
                 calendarManager: calendarManager,
                 timeTrackingManager: timeTrackingManager
             )
-            .padding(.bottom, 6)
+
+            divider.padding(.vertical, 10)
 
             WeeklySummaryView(calendarManager: calendarManager)
-                .padding(.bottom, 6)
 
-            Divider()
-                .overlay(Color.tendBrown.opacity(0.2))
-                .padding(.bottom, 6)
+            divider.padding(.vertical, 10)
 
             if timeTrackingManager.isTracking {
                 TrackingStatusView(
@@ -58,38 +68,40 @@ struct PopoverContentView: View {
                 )
             }
 
-            // Footer with gear and quit buttons
-            HStack(spacing: 8) {
+            HStack {
                 Button(action: { showProjectManager = true }) {
                     Image(systemName: "gearshape")
-                        .foregroundColor(.tendDark.opacity(0.5))
-                        .font(.caption)
+                        .foregroundColor(.tendTertiary)
+                        .font(.system(size: 13))
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, 8)
-                .help("Manage Projects")
+                .help("Manage Projects  ⌘,")
+                .keyboardShortcut(",", modifiers: .command)
 
                 Spacer()
 
                 Button(action: onQuit) {
                     Text("Quit")
-                        .foregroundColor(.tendDark.opacity(0.6))
+                        .foregroundColor(.tendTertiary)
                         .font(.caption)
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 8)
+                .keyboardShortcut("q", modifiers: .command)
             }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 8)
+            .padding(.top, 10)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-        .frame(width: 280)
+        .padding(14)
+        .frame(width: 320)
         .background(Color.tendBeige)
         .sheet(isPresented: $showProjectManager) {
             ProjectManagerView(calendarManager: calendarManager, backupManager: backupManager)
         }
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.tendTertiary.opacity(0.35))
+            .frame(height: 1)
     }
 }
 
@@ -99,37 +111,30 @@ struct TrackingStatusView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
     let onStopTracking: () -> Void
 
-    // Timer to update the display every second
     @State private var timer: Timer?
     @State private var displayTime: String = "00:00:00"
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Project name (smaller, muted)
+        VStack(alignment: .leading, spacing: 6) {
             Text(timeTrackingManager.currentProject)
-                .font(.callout)
-                .fontWeight(.semibold)
-                .foregroundColor(.tendBrown.opacity(0.7))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.tendSecondary)
+                .lineLimit(1)
 
-            // Description (larger, prominent)
             Text(timeTrackingManager.currentTaskName)
-                .font(.headline)
+                .font(.subheadline)
                 .fontWeight(.medium)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundColor(.tendDark)
 
-            // Timer display
             Text(displayTime)
-                .font(.system(size: 28, weight: .light, design: .monospaced))
+                .font(.system(size: 34, weight: .light, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 2)
-                .foregroundColor(.tendBrown)
+                .foregroundColor(.tendActive)
+                .padding(.vertical, 4)
 
-            // Stop button
             Button(action: onStopTracking) {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "stop.fill")
                     Text("Stop & Save")
                 }
@@ -137,24 +142,22 @@ struct TrackingStatusView: View {
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.tendGold)
+            .tint(.tendBrown)
             .controlSize(.regular)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("Stop & Save  ⌘↩")
         }
-        .onAppear {
-            startDisplayTimer()
-        }
-        .onDisappear {
-            timer?.invalidate()
-        }
+        .onAppear { startDisplayTimer() }
+        .onDisappear { timer?.invalidate() }
     }
-    
+
     private func startDisplayTimer() {
         updateDisplayTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
             updateDisplayTime()
         }
     }
-    
+
     private func updateDisplayTime() {
         displayTime = timeTrackingManager.formattedTime
     }
@@ -168,44 +171,35 @@ struct TodayStatsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("Today")
-                    .font(.callout)
-                    .foregroundColor(.tendDark.opacity(0.7))
-                Spacer()
+            Text("TODAY")
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(1.5)
+                .foregroundColor(.tendTertiary)
+
+            HStack(alignment: .lastTextBaseline) {
                 Text(formatDuration(calendarManager.todaysTotalTime))
-                    .font(.system(.callout, design: .monospaced))
-                    .fontWeight(.semibold)
+                    .font(.system(size: 30, weight: .semibold, design: .monospaced))
                     .foregroundColor(.tendBrown)
-            }
 
-            if timeTrackingManager.isTracking, let currentTime = currentSessionTime {
-                HStack {
-                    Spacer()
-                    Text("+\(formatDuration(currentTime))")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.tendGold)
+                Spacer()
 
-                    Text("→")
-                        .font(.caption)
-                        .foregroundColor(.tendDark.opacity(0.4))
-
-                    Text(formatDuration(projectedTotal))
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.tendBrown)
+                if timeTrackingManager.isTracking, let current = currentSessionTime {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(Color.tendActive)
+                                .frame(width: 6, height: 6)
+                            Text("+\(formatDuration(current))")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(.tendActive)
+                        }
+                        Text("→ \(formatDuration(projectedTotal))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.tendSecondary)
+                    }
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.5))
-        .cornerRadius(8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.tendBrown.opacity(0.1), lineWidth: 1)
-        )
     }
 
     private var currentSessionTime: TimeInterval? {
@@ -221,7 +215,6 @@ struct TodayStatsView: View {
         let totalMinutes = Int(interval) / 60
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
-
         if hours > 0 {
             return "\(hours)h \(minutes)m"
         } else {
