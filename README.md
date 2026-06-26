@@ -1,10 +1,12 @@
-<img src="logo.png" alt="Tend" width="64">
+<div align="center">
+<img src="logo.png" width="72" alt="Tend"><br>
 
 # Tend
 
-<img src="demo.png" align="right" width="290" alt="Tend screenshot">
-
 Menu bar app for tracking billable time. Entries go straight into iCloud Calendar. No accounts, no subscriptions.
+
+<img src="demo.png" width="340" alt="Tend screenshot">
+</div>
 
 ## What it does
 
@@ -13,8 +15,6 @@ Menu bar app for tracking billable time. Entries go straight into iCloud Calenda
 - Weekly breakdown by client with billing totals
 - Hourly rates per project
 - Rounds up to the nearest 30 minutes
-
-<br clear="right">
 
 ## Setup
 
