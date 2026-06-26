@@ -16,18 +16,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalHotKey: HotKey?
     private var lastDisplayedMenuBarText: String = ""
 
+    static let isDemo = CommandLine.arguments.contains("--demo")
+
     let timeTrackingManager = TimeTrackingManager()
-    let calendarManager = CalendarManager()
-    let projectHistory = ProjectHistoryManager()
+    let calendarManager: CalendarManager = AppDelegate.isDemo ? DemoCalendarManager() : CalendarManager()
+    let projectHistory: ProjectHistoryManager = AppDelegate.isDemo ? DemoProjectHistoryManager() : ProjectHistoryManager()
     private var backupManager: BackupManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Initialize backupManager before setupMenuBar so the popover gets the real reference
+        backupManager = BackupManager(calendarManager: calendarManager)
         setupMenuBar()
         requestCalendarAccess()
         setupGlobalHotkey()
-
-        // Initialize backup manager and perform daily backup if needed
-        backupManager = BackupManager(calendarManager: calendarManager)
         backupManager?.performDailyBackupIfNeeded()
     }
     
@@ -127,13 +128,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            calendarManager.refreshTodaysTotal()
-            calendarManager.refreshCurrentMonthProjects()
-            updatePopoverContent()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-
-            // Make sure the popover window becomes key to receive keyboard input
             popover.contentViewController?.view.window?.makeKey()
+            // Refresh data after the popover is visible so it doesn't block rendering
+            DispatchQueue.main.async {
+                self.calendarManager.refreshTodaysTotal()
+                self.calendarManager.refreshCurrentMonthProjects()
+            }
         }
     }
     
@@ -153,21 +154,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func stopTrackingAndSave() {
         guard let entry = timeTrackingManager.stopTracking() else { return }
 
-        // Stop the display update timer
         updateTimer?.invalidate()
         updateTimer = nil
-
-        // Save to calendar
-        calendarManager.saveTimeEntry(project: entry.project, description: entry.description, start: entry.start, end: entry.end)
-
-        // Refresh today's total to include the newly saved session
-        calendarManager.refreshTodaysTotal()
-
-        // Perform daily backup (if due)
-        backupManager?.performDailyBackupIfNeeded()
-
         updateStatusBarDisplay()
-        updatePopoverContent()
+
+        // Save to calendar on a background thread; it refreshes todaysTotalTime when done
+        calendarManager.saveTimeEntry(project: entry.project, description: entry.description, start: entry.start, end: entry.end)
     }
     
     // MARK: - Calendar Access
@@ -175,11 +167,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func requestCalendarAccess() {
         Task {
             let granted = await calendarManager.requestAccess()
-            if granted {
-                await MainActor.run { self.calendarManager.refreshCurrentMonthProjects() }
-            } else {
-                await MainActor.run {
-                    showCalendarAccessAlert()
+            await MainActor.run {
+                if granted {
+                    self.calendarManager.refreshCurrentMonthProjects()
+                    self.calendarManager.prefetchMonthSummary()
+                } else {
+                    self.showCalendarAccessAlert()
                 }
             }
         }
@@ -215,22 +208,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let button = self.statusItem?.button else { return }
 
-            // Stop tracking if currently tracking
             if self.timeTrackingManager.isTracking {
                 self.stopTrackingAndSave()
             }
 
-            // Close popover if it's open (will reopen it below)
             if let popover = self.popover, popover.isShown {
                 popover.performClose(nil)
             }
 
-            // Refresh stats and open popover
-            self.calendarManager.refreshTodaysTotal()
-            self.calendarManager.refreshCurrentMonthProjects()
-            self.updatePopoverContent()
             self.popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             self.popover?.contentViewController?.view.window?.makeKey()
+            // Refresh after the popover is visible so it doesn't block rendering
+            DispatchQueue.main.async {
+                self.calendarManager.refreshTodaysTotal()
+                self.calendarManager.refreshCurrentMonthProjects()
+            }
         }
     }
 

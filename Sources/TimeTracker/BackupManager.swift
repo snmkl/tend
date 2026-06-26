@@ -22,31 +22,30 @@ class BackupManager {
         self.calendarManager = calendarManager
     }
 
-    /// Performs a backup if it's been more than 24 hours since the last one
+    /// Performs a backup in the background if it's been more than 24 hours since the last one
     func performDailyBackupIfNeeded() {
         guard shouldPerformBackup() else { return }
-        performBackup()
+        Task.detached(priority: .background) { [weak self] in
+            _ = await self?.performBackup()
+        }
     }
 
-    /// Forces an immediate backup regardless of last backup time
+    /// Forces an immediate backup in the background. Returns success/failure on the caller's context.
     @discardableResult
-    func performBackup() -> Bool {
+    func performBackup() async -> Bool {
         guard calendarManager.hasAccess else {
             print("⚠️ No calendar access - cannot perform backup")
             return false
         }
 
-        // Get all entries from the Tend calendar
         let entries = getAllEntries()
         guard !entries.isEmpty else {
             print("ℹ️ No entries to backup")
             return false
         }
 
-        // Generate CSV content
         let csv = generateCSV(from: entries)
 
-        // Ensure backup folder exists
         do {
             try FileManager.default.createDirectory(at: backupFolderURL, withIntermediateDirectories: true)
         } catch {
@@ -54,7 +53,6 @@ class BackupManager {
             return false
         }
 
-        // Write CSV file with today's date
         let filename = "tend-backup-\(todayDateString()).csv"
         let fileURL = backupFolderURL.appendingPathComponent(filename)
 
@@ -96,22 +94,16 @@ class BackupManager {
 
     private func shouldPerformBackup() -> Bool {
         guard let lastBackup = defaults.object(forKey: lastBackupKey) as? Date else {
-            return true // Never backed up
+            return true
         }
-
-        let hoursSinceLastBackup = Date().timeIntervalSince(lastBackup) / 3600
-        return hoursSinceLastBackup >= 24
+        return Date().timeIntervalSince(lastBackup) / 3600 >= 24
     }
 
     private func getAllEntries() -> [TimeEntry] {
-        guard let tendCalendar = calendarManager.getTendCalendar() else {
-            return []
-        }
+        guard let tendCalendar = calendarManager.getTendCalendar() else { return [] }
 
-        // Get all events from a reasonable time range (e.g., last 2 years to now)
-        let calendar = Calendar.current
         let now = Date()
-        let twoYearsAgo = calendar.date(byAdding: .year, value: -2, to: now)!
+        let twoYearsAgo = Calendar.current.date(byAdding: .year, value: -2, to: now)!
 
         let predicate = calendarManager.eventStore.predicateForEvents(
             withStart: twoYearsAgo,
@@ -131,6 +123,9 @@ class BackupManager {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd HH:mm"
 
+        // Cache MonthConfig lookups by month key — avoids one EventKit query per entry
+        var configCache: [String: MonthConfig?] = [:]
+
         for entry in entries {
             let start = dateFormatter.string(from: entry.startDate)
             let end = dateFormatter.string(from: entry.endDate)
@@ -139,14 +134,11 @@ class BackupManager {
             let durationMin = Int(entry.duration / 60)
             let roundedMin = Int(entry.roundedDuration / 60)
 
-            // Try to get rate from config (for the month of this entry)
-            let rate = getRateForEntry(entry)
+            let rate = getRateForEntry(entry, configCache: &configCache)
             let rateStr = rate.map { String(format: "%.2f", $0) } ?? ""
-
             let billed: String
             if let r = rate {
-                let billedAmount = (entry.roundedDuration / 3600) * r
-                billed = String(format: "%.2f", billedAmount)
+                billed = String(format: "%.2f", (entry.roundedDuration / 3600) * r)
             } else {
                 billed = ""
             }
@@ -157,9 +149,17 @@ class BackupManager {
         return csv
     }
 
-    private func getRateForEntry(_ entry: TimeEntry) -> Double? {
-        let config = calendarManager.loadMonthConfig(for: entry.startDate)
-        return config?.projects.first(where: { $0.name == entry.project })?.hourlyRate
+    private func getRateForEntry(_ entry: TimeEntry, configCache: inout [String: MonthConfig?]) -> Double? {
+        let key = monthKey(for: entry.startDate)
+        if !configCache.keys.contains(key) {
+            configCache[key] = calendarManager.loadMonthConfig(for: entry.startDate)
+        }
+        return configCache[key]??.projects.first { $0.name == entry.project }?.hourlyRate
+    }
+
+    private func monthKey(for date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        return "\(c.year!)-\(c.month!)"
     }
 
     private func escapeCSV(_ string: String) -> String {

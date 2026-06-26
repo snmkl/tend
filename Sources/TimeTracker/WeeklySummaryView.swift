@@ -2,7 +2,7 @@
 //  WeeklySummaryView.swift
 //  TimeTracker
 //
-//  Monthly summary: past weeks (compact rows) + current week (project breakdown).
+//  Monthly summary: project × week matrix at a glance, plus current week task detail.
 //
 
 import SwiftUI
@@ -10,7 +10,6 @@ import SwiftUI
 struct WeeklySummaryView: View {
     @ObservedObject var calendarManager: CalendarManager
     @State private var summary: MonthSummary?
-    @State private var expandedWeeks: Set<Date> = []
     @State private var expandedProjects: Set<String> = []
     @State private var viewingMonth: Date = Date()
 
@@ -24,20 +23,28 @@ struct WeeklySummaryView: View {
             if let s = summary {
                 monthHeader(s)
 
-                if !s.pastWeeks.isEmpty {
-                    Spacer().frame(height: 6)
-                    ForEach(s.pastWeeks, id: \.weekStart) { week in
-                        pastWeekSection(week)
-                    }
-                    thinDivider.padding(.vertical, 6)
-                }
+                if s.weekBlocks.isEmpty {
+                    Spacer().frame(height: 8)
+                    Text("No entries this month")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                } else {
+                    Spacer().frame(height: 8)
+                    monthMatrix(s)
 
-                if let current = s.currentWeek {
-                    currentWeekSection(current)
+                    if let current = s.currentWeek {
+                        thinDivider.padding(.vertical, 8)
+                        currentWeekSection(current)
+                    }
                 }
             }
         }
-        .onAppear { load() }
+        .onAppear {
+            if summary == nil, let cached = calendarManager.currentMonthSummary, isViewingCurrentMonth {
+                summary = cached
+            }
+            load()
+        }
         .onChange(of: calendarManager.todaysTotalTime) { _ in
             if isViewingCurrentMonth { load() }
         }
@@ -82,88 +89,133 @@ struct WeeklySummaryView: View {
         }
     }
 
-    // MARK: - Past week row
+    // MARK: - Month matrix
+    //
+    // Fixed-width layout: projColW + N × weekCellW = 324pt (content area = 360 - 18×2 padding).
+    // This guarantees no overflow regardless of week count.
 
-    private func pastWeekSection(_ week: WeekBlock) -> some View {
-        let isExpanded = expandedWeeks.contains(week.weekStart)
+    private func monthMatrix(_ s: MonthSummary) -> some View {
+        let weeks = s.weekBlocks
 
-        return VStack(alignment: .leading, spacing: 2) {
-            Button(action: { toggleWeek(week.weekStart) }) {
-                HStack(spacing: 4) {
-                    Text(isExpanded ? "[-]" : "[+]")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.bTextDim)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("W\(week.weekNumber)")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.bTextDim)
-                        .frame(minWidth: 20, alignment: .leading)
-                    Text(week.formattedDateRange)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.bTextDim)
-                    Spacer()
-                    Text(week.formattedTotalRounded)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.bText)
-                    billingText(week.totalBilledAmount, size: .caption2)
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .padding(.vertical, 2)
+        var projectTotals: [String: TimeInterval] = [:]
+        for week in weeks {
+            for proj in week.summaries {
+                projectTotals[proj.projectName, default: 0] += proj.totalRoundedDuration
             }
-            .buttonStyle(.plain)
+        }
+        let projects = projectTotals.keys.sorted { projectTotals[$0]! > projectTotals[$1]! }
 
-            if isExpanded && !week.summaries.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(week.summaries, id: \.projectName) { proj in
-                        projectRow(proj, weekStart: week.weekStart)
+        var matrixData: [String: [Date: TimeInterval]] = [:]
+        for week in weeks {
+            for proj in week.summaries {
+                matrixData[proj.projectName, default: [:]][week.weekStart] = proj.totalRoundedDuration
+            }
+        }
+
+        let hasRevenue = weeks.contains { $0.totalBilledAmount != nil }
+        let projColW: CGFloat = 96
+        let weekCellW: CGFloat = (324 - projColW) / CGFloat(weeks.count)
+
+        return VStack(alignment: .leading, spacing: 3) {
+
+            // Header: week numbers
+            HStack(spacing: 0) {
+                Color.clear.frame(width: projColW, height: 1)
+                ForEach(weeks, id: \.weekStart) { week in
+                    matrixCell(
+                        "W\(week.weekNumber)",
+                        color: week.isCurrentWeek ? .bText : .bTextDim,
+                        isCurrentWeek: week.isCurrentWeek,
+                        width: weekCellW
+                    )
+                }
+            }
+
+            thinDivider.padding(.top, 2)
+
+            // Project rows
+            ForEach(projects, id: \.self) { project in
+                HStack(spacing: 0) {
+                    Text(project)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(width: projColW, alignment: .leading)
+                    ForEach(weeks, id: \.weekStart) { week in
+                        let dur = matrixData[project]?[week.weekStart]
+                        matrixCell(
+                            dur.map { $0.formattedHourMinutesCompact() } ?? "—",
+                            color: dur != nil
+                                ? (week.isCurrentWeek ? .bText : .bTextDim)
+                                : Color(white: 0.35),
+                            isCurrentWeek: week.isCurrentWeek,
+                            width: weekCellW
+                        )
                     }
                 }
-                .padding(.top, 2)
+            }
+
+            thinDivider
+
+            // Total hours row
+            HStack(spacing: 0) {
+                Text("TOTAL")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+                    .frame(width: projColW, alignment: .leading)
+                ForEach(weeks, id: \.weekStart) { week in
+                    matrixCell(
+                        week.formattedTotalRounded,
+                        color: .bText,
+                        isCurrentWeek: week.isCurrentWeek,
+                        width: weekCellW,
+                        weight: .medium
+                    )
+                }
+            }
+
+            // Revenue row — only rendered when at least one week has billing configured
+            if hasRevenue {
+                HStack(spacing: 0) {
+                    Text("BILLED")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                        .frame(width: projColW, alignment: .leading)
+                    ForEach(weeks, id: \.weekStart) { week in
+                        let amt = week.totalBilledAmount
+                        matrixCell(
+                            amt.map { formatEuro($0) } ?? "—",
+                            color: amt != nil ? .bText : Color(white: 0.35),
+                            isCurrentWeek: week.isCurrentWeek,
+                            width: weekCellW
+                        )
+                    }
+                }
             }
         }
     }
 
-    // MARK: - Past week project row
-
-    private func projectRow(_ proj: ProjectSummary, weekStart: Date) -> some View {
-        let projectKey = "\(weekStart.timeIntervalSince1970)-\(proj.projectName)"
-        let isExpanded = expandedProjects.contains(projectKey)
-
-        return VStack(alignment: .leading, spacing: 2) {
-            Button(action: { toggleProject(projectKey) }) {
-                HStack(spacing: 4) {
-                    Spacer().frame(width: 18)
-                    Text(isExpanded ? "[-]" : "[+]")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.bTextDim)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text(proj.projectName)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.bText)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(proj.formattedRoundedDuration)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.bText)
-                    billingText(proj.billedAmount, size: .caption2)
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded && !proj.entries.isEmpty {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(proj.entries.indices, id: \.self) { idx in
-                        taskRow(proj.entries[idx], rate: proj.hourlyRate)
-                    }
-                }
-                .padding(.leading, 38)
-            }
+    // Single week column cell: 1pt left separator + right-aligned text.
+    // The separator is full-brightness for the current week, dimmed for past weeks.
+    private func matrixCell(
+        _ text: String,
+        color: Color,
+        isCurrentWeek: Bool,
+        width: CGFloat,
+        weight: Font.Weight = .regular
+    ) -> some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(isCurrentWeek ? Color.bBorder : Color.bBorder.opacity(0.38))
+                .frame(width: 1)
+            Text(text)
+                .font(.system(size: 11, weight: weight, design: .monospaced))
+                .foregroundColor(color)
+                .lineLimit(1)
+                .frame(width: width - 1, alignment: .trailing)
         }
+        .frame(width: width)
     }
 
     // MARK: - Current week section
@@ -294,14 +346,6 @@ struct WeeklySummaryView: View {
             : String(format: "€%.2f", amount)
     }
 
-    private func toggleWeek(_ weekStart: Date) {
-        if expandedWeeks.contains(weekStart) {
-            expandedWeeks.remove(weekStart)
-        } else {
-            expandedWeeks.insert(weekStart)
-        }
-    }
-
     private func toggleProject(_ projectKey: String) {
         if expandedProjects.contains(projectKey) {
             expandedProjects.remove(projectKey)
@@ -320,7 +364,6 @@ struct WeeklySummaryView: View {
     private func previousMonth() {
         guard let newMonth = Calendar.current.date(byAdding: .month, value: -1, to: viewingMonth) else { return }
         viewingMonth = newMonth
-        expandedWeeks.removeAll()
         expandedProjects.removeAll()
         load()
     }
@@ -329,7 +372,6 @@ struct WeeklySummaryView: View {
         guard let newMonth = Calendar.current.date(byAdding: .month, value: 1, to: viewingMonth) else { return }
         if Calendar.current.isDate(newMonth, equalTo: Date(), toGranularity: .month) || newMonth < Date() {
             viewingMonth = newMonth
-            expandedWeeks.removeAll()
             expandedProjects.removeAll()
             load()
         }

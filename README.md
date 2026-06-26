@@ -1,53 +1,36 @@
+<img src="logo.png" alt="Tend" width="64">
+
 # Tend
 
-macOS menu bar app for tracking billable time. Entries save to a dedicated Apple Calendar. No dock icon, no accounts, no cloud service.
+<img src="demo.png" align="right" width="290" alt="Tend screenshot">
 
-## Requirements
+Menu bar app for tracking billable time. Entries go straight into iCloud Calendar. No accounts, no subscriptions.
 
-- macOS 13.0+
-- Xcode Command Line Tools (`xcode-select --install`)
+## What it does
 
-## Build
+- Start a timer for a project with one click
+- Stops save automatically
+- Weekly breakdown by client with billing totals
+- Hourly rates per project
+- Rounds up to the nearest 30 minutes
+
+<br clear="right">
+
+## Setup
+
+Requires macOS 13+ and [Xcode Command Line Tools](https://developer.apple.com/xcode/resources/).
 
 ```bash
-make run       # build and launch
-make install   # build release → /Applications
-make help      # all targets
+make install
 ```
 
-## Usage
+Open Tend from Applications. It appears in the menu bar with no dock icon.
 
-1. Click the menu bar icon
-2. Pick a project (tab to autocomplete), enter a description
-3. Start — the menu bar shows the running timer
-4. Stop & Save — entry written to the **Tend** calendar in Calendar.app
+## How to use
 
-## Features
+1. Click the drop icon in the menu bar, or press **⌘⌥T** from anywhere
+2. Type a project name and what you're working on
+3. Hit **Start**
+4. Press **⌘⌥T** again (or open the menu) and hit **Stop & Save**
 
-- **Project autocomplete** — history of 20 recent projects, fuzzy-matched, tab to select
-- **30-min billing rounding** — each entry rounds up independently; weekly view shows both rounded and actual
-- **Monthly summary** — week-by-week breakdown with per-project totals and entry drill-down
-- **Hourly rates** — set per-project rates via [settings]; billing totals appear alongside time
-- **CSV backup** — export all entries from [settings]
-- **Calendar-native** — entries live in a "Tend" calendar, visible and editable in Calendar.app
-
-## Calendar
-
-Creates a calendar named **Tend** on first run. Prefers iCloud (syncs across devices), falls back to local. Each event stores project, description, and duration in its notes for reliable re-parsing.
-
-If calendar access is denied: System Settings → Privacy & Security → Calendars → enable Tend.
-
-## Structure
-
-```
-Sources/TimeTracker/
-  main.swift                # entry point
-  AppDelegate.swift         # menu bar, popover, wires managers
-  TimeTrackingManager.swift # timer state
-  CalendarManager.swift     # EventKit: save, parse, query, summarise
-  Models.swift              # TimeEntry, ProjectSummary, ProjectHistoryManager
-  PopoverContentView.swift  # root UI
-  ProjectInputView.swift    # project + description fields
-  WeeklySummaryView.swift   # monthly/weekly breakdown
-  ProjectManagerView.swift  # settings sheet: projects, rates, backup
-```
+Time entries are stored in a calendar called **Tend** inside iCloud Calendar.

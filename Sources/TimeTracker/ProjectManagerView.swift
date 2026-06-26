@@ -148,11 +148,14 @@ struct ProjectManagerView: View {
             return
         }
 
-        let success = backup.performBackup()
-        backupStatus = success ? "✓ Backup saved" : "⚠️ Backup failed"
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            backupStatus = nil
+        backupStatus = "Backing up…"
+        Task {
+            let success = await backup.performBackup()
+            await MainActor.run {
+                backupStatus = success ? "✓ Backup saved" : "⚠️ Backup failed"
+            }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            await MainActor.run { backupStatus = nil }
         }
     }
 }

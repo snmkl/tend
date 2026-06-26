@@ -18,6 +18,15 @@ extension TimeInterval {
         return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
     }
 
+    // Compact variant for dense matrix cells: "4h30m", "4h", "30m"
+    func formattedHourMinutesCompact() -> String {
+        let totalMinutes = Int(self) / 60
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours > 0 && minutes > 0 { return "\(hours)h\(minutes)m" }
+        return hours > 0 ? "\(hours)h" : "\(minutes)m"
+    }
+
     func formattedHourMinuteSeconds() -> String {
         let totalSeconds = Int(self)
         let hours = totalSeconds / 3600
@@ -132,6 +141,21 @@ struct MonthSummary {
         let fmt = DateFormatter()
         fmt.dateFormat = "MMM yyyy"
         return fmt.string(from: monthStart)
+    }
+}
+
+// MARK: - Year Summary Models
+
+struct MonthRevenueSummary {
+    let monthStart: Date
+    let totalRoundedDuration: TimeInterval
+    let revenue: Double?
+    let isFuture: Bool
+
+    var shortMonthName: String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MMM"
+        return String(fmt.string(from: monthStart).prefix(1))
     }
 }
 

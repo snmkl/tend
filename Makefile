@@ -39,7 +39,7 @@ EXECUTABLE   := $(MACOS_DIR)/$(APP_NAME)
 # Build Targets
 # =============================================================================
 
-.PHONY: all build release run install uninstall login-item login-item-remove clean help check
+.PHONY: all build release run run-demo run-demo-foreground install uninstall login-item login-item-remove clean help check
 
 # Default target
 all: build
@@ -89,6 +89,16 @@ $(RESOURCES):
 run: build
 	@echo "→ Launching $(APP_NAME)..."
 	@open $(APP_BUNDLE)
+
+# Run with synthetic demo data (no calendar access needed)
+run-demo: build
+	@echo "→ Launching $(APP_NAME) in demo mode..."
+	@open $(APP_BUNDLE) --args --demo
+
+# Run demo in foreground (see logs)
+run-demo-foreground: build
+	@echo "→ Running $(APP_NAME) in demo mode (foreground)..."
+	@$(EXECUTABLE) --demo
 
 # Run in foreground (see logs)
 run-foreground: build
@@ -154,6 +164,8 @@ help:
 	@echo "  build              Build debug version (default)"
 	@echo "  release            Build optimized release version"
 	@echo "  run                Build and launch the app"
+	@echo "  run-demo           Build and launch with synthetic demo data"
+	@echo "  run-demo-foreground  Run demo in terminal (see logs)"
 	@echo "  run-foreground     Build and run in terminal (see logs)"
 	@echo "  install            Build release and install to /Applications"
 	@echo "  uninstall          Remove from /Applications"

@@ -76,6 +76,8 @@ struct GrainOverlay: View {
 
 // MARK: - Popover root
 
+enum ContentTab { case month, year }
+
 struct PopoverContentView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
     @ObservedObject var calendarManager: CalendarManager
@@ -87,6 +89,7 @@ struct PopoverContentView: View {
     let onQuit: () -> Void
 
     @State private var showProjectManager = false
+    @State private var activeTab: ContentTab = .month
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,7 +100,35 @@ struct PopoverContentView: View {
 
             divider.padding(.vertical, 10)
 
-            WeeklySummaryView(calendarManager: calendarManager)
+            // Tab switcher
+            HStack(spacing: 0) {
+                Button(action: { activeTab = .month }) {
+                    Text(activeTab == .month ? "[MONTH]" : " MONTH ")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(activeTab == .month ? .bText : .bTextDim)
+                }
+                .buttonStyle(.plain)
+
+                Text("/")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.bBorder)
+
+                Button(action: { activeTab = .year }) {
+                    Text(activeTab == .year ? "[YEAR]" : " YEAR ")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(activeTab == .year ? .bText : .bTextDim)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+            }
+            .padding(.bottom, 8)
+
+            if activeTab == .month {
+                WeeklySummaryView(calendarManager: calendarManager)
+            } else {
+                YearView(calendarManager: calendarManager)
+            }
 
             divider.padding(.vertical, 10)
 
