@@ -55,7 +55,9 @@ final class BreakAudio {
     private var scheduler: DispatchSourceTimer?
     private var sessionStart: Date?
     private var nextBellIndex = 1
+    private var sessionToken: UUID?
     private var running = false
+    private var started = false
     private var fadeGeneration = 0
 
     private var padBuffer: AVAudioPCMBuffer?
@@ -82,39 +84,78 @@ final class BreakAudio {
 
     // MARK: - Session control
 
-    /// Starts the pad loop and rings bells relative to `start`.
-    func start(from start: Date) {
+    /// True once the engine is rendering. Lags `start(from:)` by the one-time
+    /// buffer render on the first session of a process.
+    var isPlaying: Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !running else { return }
+        return started
+    }
 
-        sessionStart = start
-        nextBellIndex = schedule.nextBellIndex(after: Date().timeIntervalSince(start))
-
-        do {
-            try engine.start()
-        } catch {
-            print("❌ Break audio unavailable: \(error)")
+    /// Starts the pad loop and rings bells relative to `start`.
+    ///
+    /// Rendering the buffers costs a few hundred milliseconds (seconds in an
+    /// unoptimised build), so it runs off the main thread: pressing the break
+    /// hotkey must never stall the UI, and playback begins as soon as the
+    /// buffers are ready.
+    func start(from start: Date) {
+        lock.lock()
+        guard !running else {
+            lock.unlock()
             return
         }
 
-        if padBuffer == nil { padBuffer = makePadBuffer() }
-        if let padBuffer {
-            padNode.volume = 0
-            padNode.scheduleBuffer(padBuffer, at: nil, options: .loops)
-            padNode.play()
-            fade(padNode, to: Self.padVolume)
-        }
-        bellNode.play()
+        let token = UUID()
+        sessionToken = token
+        sessionStart = start
+        nextBellIndex = schedule.nextBellIndex(after: Date().timeIntervalSince(start))
         running = true
-        startScheduler()
+        lock.unlock()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+
+            let pad = self.padBuffer ?? self.makePadBuffer()
+            let minute = self.minuteBellBuffer ?? self.makeBellBuffer(fundamental: 261.63, decay: 3.0)
+            let accent = self.accentBellBuffer ?? self.makeBellBuffer(fundamental: 196.00, decay: 4.5)
+
+            self.lock.lock()
+            // Keep the render for the next session even if this one was cancelled —
+            // otherwise an accidental start/stop double-tap pays for it twice
+            if self.padBuffer == nil { self.padBuffer = pad }
+            if self.minuteBellBuffer == nil { self.minuteBellBuffer = minute }
+            if self.accentBellBuffer == nil { self.accentBellBuffer = accent }
+            defer { self.lock.unlock() }
+
+            // A stop — or a fresh start — may have landed while we were rendering
+            guard self.running, self.sessionToken == token else { return }
+
+            do {
+                try self.engine.start()
+            } catch {
+                print("❌ Break audio unavailable: \(error)")
+                self.running = false
+                self.sessionToken = nil
+                return
+            }
+
+            if let pad {
+                self.padNode.volume = 0
+                self.padNode.scheduleBuffer(pad, at: nil, options: .loops)
+                self.padNode.play()
+                self.fade(self.padNode, to: Self.padVolume)
+            }
+            self.bellNode.play()
+            self.started = true
+            self.startScheduler()
+        }
     }
 
     /// Suspends audio without ending the session — used when the machine sleeps.
     func pause() {
         lock.lock()
         defer { lock.unlock() }
-        guard running else { return }
+        guard started else { return }
 
         scheduler?.cancel()
         scheduler = nil
@@ -127,7 +168,7 @@ final class BreakAudio {
     func resume(from start: Date) {
         lock.lock()
         defer { lock.unlock() }
-        guard running else { return }
+        guard started else { return }
 
         sessionStart = start
         nextBellIndex = schedule.nextBellIndex(after: Date().timeIntervalSince(start))
@@ -154,9 +195,15 @@ final class BreakAudio {
         guard running else { return }
 
         running = false
+        sessionToken = nil
+        sessionStart = nil
         scheduler?.cancel()
         scheduler = nil
-        sessionStart = nil
+
+        // Still rendering — nothing is playing yet, so there is nothing to fade
+        guard started else { return }
+        started = false
+
         fade(padNode, to: 0, then: { [weak self] in
             guard let self else { return }
             self.lock.lock()
@@ -200,20 +247,10 @@ final class BreakAudio {
         let isAccent = schedule.isAccent(nextBellIndex)
         nextBellIndex += 1
 
-        guard let bell = isAccent ? accentBell() : minuteBell() else { return }
+        guard let bell = isAccent ? accentBellBuffer : minuteBellBuffer else { return }
         let offset = AVAudioFramePosition(max(0, dueIn) * sampleRate)
         let at = AVAudioTime(sampleTime: playerTime.sampleTime + offset, atRate: sampleRate)
         bellNode.scheduleBuffer(bell, at: at)
-    }
-
-    private func minuteBell() -> AVAudioPCMBuffer? {
-        if minuteBellBuffer == nil { minuteBellBuffer = makeBellBuffer(fundamental: 261.63, decay: 3.0) }
-        return minuteBellBuffer
-    }
-
-    private func accentBell() -> AVAudioPCMBuffer? {
-        if accentBellBuffer == nil { accentBellBuffer = makeBellBuffer(fundamental: 196.00, decay: 4.5) }
-        return accentBellBuffer
     }
 
     /// Ramps a node's volume in steps — the engine has no built-in fader.

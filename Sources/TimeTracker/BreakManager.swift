@@ -81,6 +81,7 @@ class BreakManager: ObservableObject {
         startTime = start
         isOnBreak = true
         audio.start(from: start)
+        print("☾ Resumed break started at \(start)")
     }
 
     // MARK: - Sleep / Wake
