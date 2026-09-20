@@ -14,11 +14,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarButton: NSStatusBarButton?
     private var updateTimer: Timer?
     private var globalHotKey: HotKey?
+    private var breakHotKey: HotKey?
     private var lastDisplayedMenuBarText: String = ""
 
     static let isDemo = CommandLine.arguments.contains("--demo")
 
     let timeTrackingManager = TimeTrackingManager()
+    let breakManager = BreakManager()
     let calendarManager: CalendarManager = AppDelegate.isDemo ? DemoCalendarManager() : CalendarManager()
     let projectHistory: ProjectHistoryManager = AppDelegate.isDemo ? DemoProjectHistoryManager() : ProjectHistoryManager()
     private var backupManager: BackupManager?
@@ -33,9 +35,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     func applicationWillTerminate(_ notification: Notification) {
-        // Save any ongoing tracking session before quitting
+        // Save any ongoing session before quitting
         if timeTrackingManager.isTracking {
             stopTrackingAndSave()
+        }
+        if breakManager.isOnBreak {
+            endBreakAndSave()
         }
     }
     
@@ -67,12 +72,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             timeTrackingManager: timeTrackingManager,
             calendarManager: calendarManager,
             projectHistory: projectHistory,
+            breakManager: breakManager,
             backupManager: backupManager,
             onStartTracking: { [weak self] project, description in
                 self?.startTracking(project: project, description: description)
             },
             onStopTracking: { [weak self] in
                 self?.stopTrackingAndSave()
+            },
+            onStartBreak: { [weak self] in
+                self?.startBreak()
+                self?.popover?.performClose(nil)
+            },
+            onEndBreak: { [weak self] in
+                self?.endBreakAndSave()
             },
             onQuit: {
                 NSApplication.shared.terminate(nil)
@@ -103,9 +116,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Build the new menu bar text - show description (task name)
+        // Build the new menu bar text - a running break takes precedence
         let newTitle: String
-        if timeTrackingManager.isTracking {
+        if breakManager.isOnBreak {
+            newTitle = " ☾ \(breakManager.menuBarFormattedTime)"
+        } else if timeTrackingManager.isTracking {
             let taskName = timeTrackingManager.currentTaskName
             let displayName = taskName.count > 50 ? String(taskName.prefix(50)) + "…" : taskName
             newTitle = " \(displayName) \(timeTrackingManager.menuBarFormattedTime)"
@@ -123,43 +138,91 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Actions
     
     @objc private func statusBarButtonClicked(_ sender: NSStatusBarButton) {
-        guard let popover = popover, let button = statusItem?.button else { return }
-
-        if popover.isShown {
-            popover.performClose(nil)
+        if popover?.isShown == true {
+            popover?.performClose(nil)
         } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-            // Refresh data after the popover is visible so it doesn't block rendering
-            DispatchQueue.main.async {
-                self.calendarManager.refreshTodaysTotal()
-                self.calendarManager.refreshCurrentMonthProjects()
-            }
+            showPopover()
         }
     }
-    
-    private func startTracking(project: String, description: String) {
-        timeTrackingManager.startTracking(project: project, description: description)
-        popover?.performClose(nil)
 
-        // Start timer to update menu bar display
-        updateTimer?.invalidate()
-        updateTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.updateStatusBarDisplay()
+    /// Shows the popover and refreshes its data once it is visible.
+    private func showPopover() {
+        guard let popover = popover, let button = statusItem?.button else { return }
+
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+
+        // Refresh after the popover is visible so it doesn't block rendering
+        DispatchQueue.main.async {
+            self.calendarManager.refreshTodaysTotal()
+            self.calendarManager.refreshCurrentMonthProjects()
+        }
+    }
+
+    private func closePopoverIfShown() {
+        if popover?.isShown == true {
+            popover?.performClose(nil)
+        }
+    }
+
+    private func startTracking(project: String, description: String) {
+        // Work and breaks are mutually exclusive
+        if breakManager.isOnBreak {
+            endBreakAndSave()
         }
 
+        timeTrackingManager.startTracking(project: project, description: description)
+        popover?.performClose(nil)
+        refreshUpdateTimer()
         updateStatusBarDisplay()
     }
 
     private func stopTrackingAndSave() {
         guard let entry = timeTrackingManager.stopTracking() else { return }
 
-        updateTimer?.invalidate()
-        updateTimer = nil
+        refreshUpdateTimer()
         updateStatusBarDisplay()
 
         // Save to calendar on a background thread; it refreshes todaysTotalTime when done
         calendarManager.saveTimeEntry(project: entry.project, description: entry.description, start: entry.start, end: entry.end)
+    }
+
+    // MARK: - Breaks
+
+    /// Starts a break. Any running work session is stopped and saved first —
+    /// break time is unbilled, so it must not sit inside a billed entry.
+    private func startBreak() {
+        if timeTrackingManager.isTracking {
+            stopTrackingAndSave()
+        }
+
+        breakManager.start()
+        refreshUpdateTimer()
+        updateStatusBarDisplay()
+    }
+
+    private func endBreakAndSave() {
+        guard let entry = breakManager.stop() else { return }
+
+        refreshUpdateTimer()
+        updateStatusBarDisplay()
+
+        calendarManager.saveBreakEntry(start: entry.start, end: entry.end)
+    }
+
+    /// The menu bar clock ticks only while a session — work or break — is running.
+    private func refreshUpdateTimer() {
+        let isSessionActive = timeTrackingManager.isTracking || breakManager.isOnBreak
+
+        if isSessionActive {
+            guard updateTimer == nil else { return }
+            updateTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.updateStatusBarDisplay()
+            }
+        } else {
+            updateTimer?.invalidate()
+            updateTimer = nil
+        }
     }
     
     // MARK: - Calendar Access
@@ -193,7 +256,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Global Hotkey (Command+Option+T)
+    // MARK: - Global Hotkeys (Command+Option+T, Command+Option+B)
 
     private func setupGlobalHotkey() {
         // Register Command+Option+T hotkey
@@ -201,28 +264,51 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         globalHotKey?.keyDownHandler = { [weak self] in
             self?.handleGlobalHotkey()
         }
-        print("✓ Global hotkey registered: ⌘⌥T")
+        reportHotkey(globalHotKey, "⌘⌥T")
+
+        // Command+Option+B starts or ends a break
+        breakHotKey = HotKey(key: .b, modifiers: [.command, .option])
+        breakHotKey?.keyDownHandler = { [weak self] in
+            self?.handleBreakHotkey()
+        }
+        reportHotkey(breakHotKey, "⌘⌥B")
+    }
+
+    /// A refused registration is otherwise silent — the shortcut simply never fires.
+    private func reportHotkey(_ hotKey: HotKey?, _ name: String) {
+        if hotKey?.isRegistered == true {
+            print("✓ Global hotkey registered: \(name)")
+        } else {
+            print("❌ Global hotkey \(name) refused by the system (another app may own it)")
+        }
+    }
+
+    /// ⌘⌥B toggles a break from anywhere — no popover, nothing to fill in.
+    private func handleBreakHotkey() {
+        DispatchQueue.main.async { [weak self] in
+            self?.toggleBreak()
+        }
+    }
+
+    /// Starts a break, or ends and saves the running one.
+    func toggleBreak() {
+        if breakManager.isOnBreak {
+            endBreakAndSave()
+        } else {
+            startBreak()
+        }
     }
 
     private func handleGlobalHotkey() {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let button = self.statusItem?.button else { return }
+            guard let self = self else { return }
 
             if self.timeTrackingManager.isTracking {
                 self.stopTrackingAndSave()
             }
 
-            if let popover = self.popover, popover.isShown {
-                popover.performClose(nil)
-            }
-
-            self.popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            self.popover?.contentViewController?.view.window?.makeKey()
-            // Refresh after the popover is visible so it doesn't block rendering
-            DispatchQueue.main.async {
-                self.calendarManager.refreshTodaysTotal()
-                self.calendarManager.refreshCurrentMonthProjects()
-            }
+            self.closePopoverIfShown()
+            self.showPopover()
         }
     }
 

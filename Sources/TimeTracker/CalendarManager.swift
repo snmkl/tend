@@ -13,17 +13,52 @@ import EventKit
 import AppKit
 import Combine
 
+/// Which dedicated calendar an entry belongs to. Work entries feed the billing
+/// summaries; break entries are kept in their own calendar so unbillable time
+/// can never leak into revenue figures.
+enum CalendarRole {
+    case work
+    case breaks
+
+    var calendarName: String {
+        switch self {
+        case .work:   return "Tend"
+        case .breaks: return "Tend Breaks"
+        }
+    }
+
+    var calendarColor: NSColor {
+        switch self {
+        case .work:   return NSColor(red: 0.42, green: 0.37, blue: 0.31, alpha: 1.0)   // Muted brown
+        case .breaks: return NSColor(red: 0.35, green: 0.52, blue: 0.47, alpha: 1.0)   // Muted teal
+        }
+    }
+}
+
 class CalendarManager: ObservableObject {
-    let eventStore = EKEventStore()
+    // The store is never touched off `ekQueue`: every public entry point hops onto
+    // it via `onEKQueue`, and the private helpers below document that contract.
+    // Concurrent access from the cooperative thread pool used to make
+    // getOrCreateCalendar fail, so all EventKit I/O funnels through one serial queue.
+    private let eventStore = EKEventStore()
 
     @Published var todaysTotalTime: TimeInterval = 0
+    @Published var todaysBreakTime: TimeInterval = 0
     @Published var currentMonthProjects: [ProjectDefinition] = []
     @Published var currentMonthSummary: MonthSummary?
 
     // Serial queue for all EventKit I/O — keeps the event store off the main thread
     private let ekQueue = DispatchQueue(label: "tend.eventkit", qos: .userInitiated)
-    // Cached calendar identifier so we don't scan all calendars on every operation
-    private var cachedCalendarIdentifier: String?
+    // Cached calendar identifiers so we don't scan all calendars on every operation
+    private var cachedCalendarIds: [CalendarRole: String] = [:]
+
+    /// Runs `work` on `ekQueue` and resumes with its result.
+    /// Callable from any executor; only the queue ever touches the event store.
+    private func onEKQueue<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            ekQueue.async { continuation.resume(returning: work()) }
+        }
+    }
 
     init() {
         refreshTodaysTotal()
@@ -32,10 +67,8 @@ class CalendarManager: ObservableObject {
     // =========================================================
     // CALENDAR CONFIGURATION
     // =========================================================
-    // All time entries go to this dedicated calendar.
-    // Change this name if you want a different calendar name.
-    private let calendarName = "Tend"
-    private let calendarColor = NSColor(red: 0.42, green: 0.37, blue: 0.31, alpha: 1.0)  // Muted brown
+    // Calendar names and colours live on `CalendarRole`; each role gets its own
+    // dedicated calendar, created on first use.
     // =========================================================
     
     // MARK: - Access Request
@@ -73,26 +106,27 @@ class CalendarManager: ObservableObject {
     
     // MARK: - Calendar Management
     
-    /// Gets the existing "Tend" calendar or creates a new one.
+    /// Gets the existing calendar for `role` or creates a new one.
     /// Caches the calendar identifier to avoid scanning all calendars on every call.
-    private func getOrCreateCalendar() -> EKCalendar? {
+    /// MUST run on `ekQueue`.
+    private func getOrCreateCalendar(role: CalendarRole) -> EKCalendar? {
         // Fast path: use cached identifier
-        if let id = cachedCalendarIdentifier,
+        if let id = cachedCalendarIds[role],
            let cached = eventStore.calendars(for: .event).first(where: { $0.calendarIdentifier == id }) {
             return cached
         }
 
         // Scan for existing calendar by name
         let existingCalendars = eventStore.calendars(for: .event)
-        if let existing = existingCalendars.first(where: { $0.title == calendarName }) {
-            cachedCalendarIdentifier = existing.calendarIdentifier
+        if let existing = existingCalendars.first(where: { $0.title == role.calendarName }) {
+            cachedCalendarIds[role] = existing.calendarIdentifier
             return existing
         }
 
         // Create new dedicated calendar
         let calendar = EKCalendar(for: .event, eventStore: eventStore)
-        calendar.title = calendarName
-        calendar.cgColor = calendarColor.cgColor
+        calendar.title = role.calendarName
+        calendar.cgColor = role.calendarColor.cgColor
 
         guard let source = findBestSource() else {
             print("❌ No suitable calendar source found")
@@ -103,8 +137,8 @@ class CalendarManager: ObservableObject {
 
         do {
             try eventStore.saveCalendar(calendar, commit: true)
-            cachedCalendarIdentifier = calendar.calendarIdentifier
-            print("✓ Created new calendar: \(calendarName) (source: \(source.title))")
+            cachedCalendarIds[role] = calendar.calendarIdentifier
+            print("✓ Created new calendar: \(role.calendarName) (source: \(source.title))")
             return calendar
         } catch {
             print("❌ Failed to create calendar: \(error)")
@@ -142,11 +176,29 @@ class CalendarManager: ObservableObject {
     
     // MARK: - Saving Time Entries
 
-    /// Saves a completed time tracking session as a calendar event.
-    /// Runs on a background queue so the main thread is never blocked.
+    /// Saves a completed work session.
     func saveTimeEntry(project: String, description: String, start: Date, end: Date) {
+        saveEntry(role: .work,
+                  title: "\(project) - \(description)",
+                  notes: Self.notes(project: project, description: description, start: start, end: end),
+                  start: start, end: end)
+    }
+
+    /// Saves a completed break session. Breaks carry no project or description,
+    /// and are marked free so they never read as busy time in Calendar.app.
+    func saveBreakEntry(start: Date, end: Date) {
+        saveEntry(role: .breaks,
+                  title: "Break",
+                  notes: "Duration: \(Self.durationText(from: start, to: end))\nTracked with Tend",
+                  isFree: true,
+                  start: start, end: end)
+    }
+
+    /// Saves a session as an event in `role`'s calendar.
+    /// Runs off the main thread so the main thread is never blocked.
+    func saveEntry(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {
         guard hasAccess else {
-            print("❌ No calendar access - cannot save time entry")
+            print("❌ No calendar access - cannot save entry")
             showSaveErrorAlert(message: "Calendar access denied. Please grant access in System Settings > Privacy & Security > Calendars.")
             return
         }
@@ -154,40 +206,51 @@ class CalendarManager: ObservableObject {
         ekQueue.async { [weak self] in
             guard let self else { return }
 
-            guard let calendar = self.getOrCreateCalendar() else {
-                print("❌ Could not get or create calendar")
-                self.showSaveErrorAlert(message: "Failed to create or find the Tend calendar. Please check Calendar.app.")
+            guard let calendar = self.getOrCreateCalendar(role: role) else {
+                print("❌ Could not get or create the \(role.calendarName) calendar")
+                self.showSaveErrorAlert(message: "Failed to create or find the \(role.calendarName) calendar. Please check Calendar.app.")
                 return
             }
 
             let event = EKEvent(eventStore: self.eventStore)
-            event.title = "\(project) - \(description)"
+            event.title = title
             event.startDate = start
             event.endDate = end
             event.calendar = calendar
-
-            let duration = end.timeIntervalSince(start)
-            let hours = Int(duration) / 3600
-            let minutes = (Int(duration) % 3600) / 60
-            let seconds = Int(duration) % 60
-            event.notes = """
-                Project: \(project)
-                Description: \(description)
-                Duration: \(hours)h \(minutes)m \(seconds)s
-                Tracked with Tend
-                """
+            event.notes = notes
+            event.availability = isFree ? .free : .busy
+            // EventKit has no API for a calendar's default alert; an event with no
+            // alarms still shows Calendar.app's "(default)". Clear it explicitly.
+            event.alarms = []
 
             do {
                 try self.eventStore.save(event, span: .thisEvent)
-                print("✓ Saved: \"\(project) - \(description)\" (\(hours)h \(minutes)m) to \(self.calendarName)")
-                // Refresh today's total on the same background queue, then publish to main
-                let total = self.computeTodaysTotalTime()
-                DispatchQueue.main.async { self.todaysTotalTime = total }
+                print("✓ Saved: \"\(title)\" to \(role.calendarName)")
+
+                let totals = self.computeTodayTotals()
+                DispatchQueue.main.async {
+                    self.todaysTotalTime = totals.work
+                    self.todaysBreakTime = totals.breaks
+                }
             } catch {
                 print("❌ Failed to save event: \(error)")
                 self.showSaveErrorAlert(message: "Failed to save time entry: \(error.localizedDescription)")
             }
         }
+    }
+
+    private static func notes(project: String, description: String, start: Date, end: Date) -> String {
+        """
+        Project: \(project)
+        Description: \(description)
+        Duration: \(durationText(from: start, to: end))
+        Tracked with Tend
+        """
+    }
+
+    private static func durationText(from start: Date, to end: Date) -> String {
+        let duration = end.timeIntervalSince(start)
+        return "\(Int(duration) / 3600)h \((Int(duration) % 3600) / 60)m \(Int(duration) % 60)s"
     }
 
     private func showSaveErrorAlert(message: String) {
@@ -210,23 +273,19 @@ class CalendarManager: ObservableObject {
         NSUserNotificationCenter.default.deliver(notification)
     }
     
-    // MARK: - Calendar Access (for BackupManager)
+    // MARK: - Calendar Lookup
 
-    /// Returns the Tend calendar if it exists
-    func getTendCalendar() -> EKCalendar? {
-        return eventStore.calendars(for: .event)
-            .first(where: { $0.title == calendarName })
+    /// The existing calendar for `role`, if there is one.
+    /// MUST run on `ekQueue`.
+    private func tendCalendar(role: CalendarRole) -> EKCalendar? {
+        eventStore.calendars(for: .event).first { $0.title == role.calendarName }
     }
 
-    // MARK: - Entry Parsing (Backward Compatibility)
+    // MARK: - Entry Parsing
 
     /// Parses a calendar event into a TimeEntry, handling both new and legacy formats.
     /// New format: notes contain "Project:" line
     /// Legacy format: title is "Project - Description"
-    func parseTimeEntryPublic(from event: EKEvent) -> TimeEntry {
-        return parseTimeEntry(from: event)
-    }
-
     private func parseTimeEntry(from event: EKEvent) -> TimeEntry {
 
         // Try to parse new structured format from notes
@@ -271,78 +330,49 @@ class CalendarManager: ObservableObject {
 
     // MARK: - Utilities
 
-    /// Fetches today's tracked entries (for potential future use)
-    func getTodaysEntries() -> [EKEvent] {
-        guard hasAccess else { return [] }
+    /// Fetches every time-entry event in `role`'s calendar within [start, end).
+    /// MUST run on `ekQueue`.
+    private func rawEntries(role: CalendarRole, from start: Date, to end: Date) -> [EKEvent] {
+        guard hasAccess, let calendar = tendCalendar(role: role) else { return [] }
 
-        // Find our calendar
-        guard let calendar = eventStore.calendars(for: .event)
-                .first(where: { $0.title == calendarName }) else {
-            return []
-        }
-
-        let startOfDay = Calendar.current.startOfDay(for: Date())
-        let endOfDay = Calendar.current.date(byAdding: .day, value: 1, to: startOfDay)!
-
-        let predicate = eventStore.predicateForEvents(
-            withStart: startOfDay,
-            end: endOfDay,
-            calendars: [calendar]
-        )
-
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: [calendar])
         return eventStore.events(matching: predicate).filter { $0.title != "TEND_CONFIG" }
     }
 
-    /// Returns the total time tracked today (call from ekQueue)
-    func getTodaysTotalTime() -> TimeInterval {
-        computeTodaysTotalTime()
+    /// Today's work and break time. MUST run on `ekQueue`.
+    private func computeTodayTotals() -> (work: TimeInterval, breaks: TimeInterval) {
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        let endOfDay = Calendar.current.date(byAdding: .day, value: 1, to: startOfDay)!
+
+        func total(_ role: CalendarRole) -> TimeInterval {
+            rawEntries(role: role, from: startOfDay, to: endOfDay)
+                .reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) }
+        }
+
+        return (total(.work), total(.breaks))
     }
 
-    /// Synchronous compute — must be called from ekQueue
-    private func computeTodaysTotalTime() -> TimeInterval {
-        getTodaysEntries().reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) }
-    }
-
-    /// Refreshes the published todaysTotalTime property without blocking the main thread
+    /// Refreshes the published today totals without blocking the main thread
     func refreshTodaysTotal() {
         ekQueue.async { [weak self] in
             guard let self else { return }
-            let total = self.computeTodaysTotalTime()
-            DispatchQueue.main.async { self.todaysTotalTime = total }
+            let totals = self.computeTodayTotals()
+            DispatchQueue.main.async {
+                self.todaysTotalTime = totals.work
+                self.todaysBreakTime = totals.breaks
+            }
         }
     }
 
-    /// Calculates Monday-Sunday boundaries for the current week
-    private func getCurrentWeekBoundaries() -> (start: Date, end: Date) {
-        let calendar = Calendar.current
-        let today = Date()
-
-        let weekday = calendar.dateComponents([.weekday], from: today).weekday ?? 1
-        let daysToMonday = (weekday == 1) ? -6 : (2 - weekday)
-        let monday = calendar.date(byAdding: .day, value: daysToMonday, to: today)!
-
-        let weekStart = calendar.startOfDay(for: monday)
-        let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart)!
-
-        return (weekStart, weekEnd)
+    /// Fetches parsed entries for an arbitrary date range.
+    /// MUST run on `ekQueue`.
+    private func entriesForRange(role: CalendarRole, start: Date, end: Date) -> [TimeEntry] {
+        rawEntries(role: role, from: start, to: end).map { parseTimeEntry(from: $0) }
     }
 
-    /// Fetches parsed entries for an arbitrary date range from the Tend calendar.
-    private func getEntriesForRange(start: Date, end: Date) -> [TimeEntry] {
-        guard hasAccess else { return [] }
-        guard let calendar = eventStore.calendars(for: .event)
-                .first(where: { $0.title == calendarName }) else { return [] }
-
-        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: [calendar])
-        return eventStore.events(matching: predicate)
-            .filter { $0.title != "TEND_CONFIG" }
-            .map { parseTimeEntry(from: $0) }
-    }
-
-    /// Fetches entries for the current week (Monday to Sunday)
-    func getWeeksEntries() -> [TimeEntry] {
-        let (weekStart, weekEnd) = getCurrentWeekBoundaries()
-        return getEntriesForRange(start: weekStart, end: weekEnd)
+    /// Fetches parsed time entries between `start` and `end`. Callable from any context.
+    func entries(role: CalendarRole = .work, from start: Date, to end: Date) async -> [TimeEntry] {
+        await onEKQueue { self.entriesForRange(role: role, start: start, end: end) }
     }
 
     // MARK: - Month Summary
@@ -352,6 +382,11 @@ class CalendarManager: ObservableObject {
     /// Fetches all events in a single EventKit query and partitions by week in memory.
     func getMonthSummary(for date: Date? = nil) async -> MonthSummary {
         let targetDate = date ?? Date()
+        return await onEKQueue { self.buildMonthSummary(for: targetDate) }
+    }
+
+    /// MUST run on `ekQueue`.
+    private func buildMonthSummary(for targetDate: Date) -> MonthSummary {
         let cal = Calendar.current
 
         // 1st of target month (midnight)
@@ -372,10 +407,11 @@ class CalendarManager: ObservableObject {
 
         // Single EventKit query for the entire visible range instead of one per week
         let rangeEnd = min(cal.date(byAdding: .day, value: 7, to: currentWeekStart)!, nextMonthStart)
-        let allEntries = getEntriesForRange(start: firstWeekStart, end: rangeEnd)
+        let allEntries = entriesForRange(role: .work, start: firstWeekStart, end: rangeEnd)
+        let allBreaks = entriesForRange(role: .breaks, start: firstWeekStart, end: rangeEnd)
 
         // Load rate map once for the whole month
-        let config = loadMonthConfig(for: targetDate)
+        let config = loadMonthConfigOnQueue(for: targetDate)
         let rateMap: [String: Double?] = config.map {
             Dictionary(uniqueKeysWithValues: $0.projects.map { ($0.name, $0.hourlyRate) })
         } ?? [:]
@@ -389,8 +425,9 @@ class CalendarManager: ObservableObject {
 
             // Partition the already-fetched entries for this week
             let entries = allEntries.filter { $0.startDate >= weekStart && $0.startDate < weekEnd }
+            let breaks = allBreaks.filter { $0.startDate >= weekStart && $0.startDate < weekEnd }
 
-            if !isCurrent && entries.isEmpty {
+            if !isCurrent && entries.isEmpty && breaks.isEmpty {
                 weekStart = weekEnd
                 continue
             }
@@ -421,7 +458,8 @@ class CalendarManager: ObservableObject {
             }
 
             weekBlocks.append(WeekBlock(weekStart: weekStart, weekEnd: weekEnd,
-                                        summaries: summaries, isCurrentWeek: isCurrent))
+                                        summaries: summaries, isCurrentWeek: isCurrent,
+                                        breakDuration: breaks.reduce(0) { $0 + $1.duration }))
             weekStart = weekEnd
         }
 
@@ -439,27 +477,37 @@ class CalendarManager: ObservableObject {
 
     /// Loads the most recent MonthConfig at or before the month of `date`.
     /// Walks backwards up to 12 months if no config exists for the given month.
-    func loadMonthConfig(for date: Date) -> MonthConfig? {
-        guard hasAccess else { return nil }
-        guard let tendCalendar = eventStore.calendars(for: .event)
-                .first(where: { $0.title == calendarName }) else { return nil }
+    /// Callable from any context.
+    func loadMonthConfig(for date: Date) async -> MonthConfig? {
+        await onEKQueue { self.loadMonthConfigOnQueue(for: date) }
+    }
 
+    /// MUST run on `ekQueue`.
+    private func loadMonthConfigOnQueue(for date: Date) -> MonthConfig? {
         let targetDate = configEventDate(for: date)
         let searchStart = Calendar.current.date(byAdding: .month, value: -12, to: targetDate)!
         let searchEnd = Calendar.current.date(byAdding: .day, value: 1, to: targetDate)!
 
-        let predicate = eventStore.predicateForEvents(
-            withStart: searchStart,
-            end: searchEnd,
-            calendars: [tendCalendar]
-        )
-        let events = eventStore.events(matching: predicate)
+        return decodeMostRecentConfig(from: configEvents(from: searchStart, to: searchEnd),
+                                      before: targetDate)
+    }
 
-        let configEvents = events
-            .filter { $0.title == "TEND_CONFIG" && $0.startDate <= searchEnd }
+    /// All TEND_CONFIG events in [start, end), newest first.
+    /// MUST run on `ekQueue`.
+    private func configEvents(from start: Date, to end: Date) -> [EKEvent] {
+        guard hasAccess, let tendCalendar = tendCalendar(role: .work) else { return [] }
+
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: [tendCalendar])
+        return eventStore.events(matching: predicate)
+            .filter { $0.title == "TEND_CONFIG" }
             .sorted { $0.startDate > $1.startDate }
+    }
 
-        guard let mostRecent = configEvents.first,
+    /// Most recent config starting before the day after `monthStart`, decoded from its notes.
+    private func decodeMostRecentConfig(from events: [EKEvent], before monthStart: Date) -> MonthConfig? {
+        let cutoff = Calendar.current.date(byAdding: .day, value: 1, to: monthStart)!
+
+        guard let mostRecent = events.first(where: { $0.startDate < cutoff }),
               let notes = mostRecent.notes,
               let data = notes.data(using: .utf8) else { return nil }
 
@@ -468,17 +516,26 @@ class CalendarManager: ObservableObject {
 
     /// Saves a MonthConfig as a TEND_CONFIG event on the 1st of `date`'s month.
     /// Updates an existing event if one already exists for that month.
+    /// Callable from any context.
     func saveMonthConfig(_ config: MonthConfig, for date: Date) async {
         guard hasAccess else { return }
-        guard let tendCalendar = getOrCreateCalendar() else { return }
+        guard let data = try? JSONEncoder().encode(config),
+              let json = String(data: data, encoding: .utf8) else { return }
+
+        let saved = await onEKQueue { self.writeMonthConfig(json: json, for: date) }
+        guard saved else { return }
+
+        await MainActor.run { currentMonthProjects = config.projects }
+    }
+
+    /// MUST run on `ekQueue`.
+    private func writeMonthConfig(json: String, for date: Date) -> Bool {
+        guard let tendCalendar = getOrCreateCalendar(role: .work) else { return false }
 
         let targetDate = configEventDate(for: date)
         let endDate = Calendar.current.date(byAdding: .minute, value: 1, to: targetDate)!
 
-        guard let data = try? JSONEncoder().encode(config),
-              let json = String(data: data, encoding: .utf8) else { return }
-
-        // Search for existing TEND_CONFIG event on the 1st of this month
+        // Search for an existing TEND_CONFIG event on the 1st of this month
         let searchEnd = Calendar.current.date(byAdding: .day, value: 1, to: targetDate)!
         let predicate = eventStore.predicateForEvents(
             withStart: targetDate,
@@ -500,35 +557,32 @@ class CalendarManager: ObservableObject {
         do {
             try eventStore.save(event, span: .thisEvent)
             print("✓ Saved TEND_CONFIG for \(targetDate)")
-            await MainActor.run { currentMonthProjects = config.projects }
+            return true
         } catch {
             print("❌ Failed to save TEND_CONFIG: \(error)")
+            return false
         }
     }
 
     // MARK: - Year Summary
 
-    /// Fetches all 12 months for the given year in a single EventKit query,
-    /// then partitions by month and applies per-month billing rates.
-    /// Dispatched on ekQueue to serialize with saveTimeEntry — concurrent EventKit
-    /// access from the cooperative thread pool was causing getOrCreateCalendar to fail.
+    /// Fetches all 12 months for the given year in a single EventKit query, plus one
+    /// config query, then partitions by month and applies per-month billing rates.
     func getYearSummary(for year: Int) async -> [MonthRevenueSummary] {
-        guard hasAccess else { return [] }
-        return await withCheckedContinuation { continuation in
-            ekQueue.async { [weak self] in
-                guard let self else { continuation.resume(returning: []); return }
-                continuation.resume(returning: self.buildYearSummary(for: year))
-            }
-        }
+        await onEKQueue { self.buildYearSummary(for: year) }
     }
 
+    /// MUST run on `ekQueue`.
     private func buildYearSummary(for year: Int) -> [MonthRevenueSummary] {
         let cal = Calendar.current
         guard let yearStart = cal.date(from: DateComponents(year: year, month: 1, day: 1)),
               let yearEnd   = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1))
         else { return [] }
 
-        let allEntries = getEntriesForRange(start: yearStart, end: yearEnd)
+        let allEntries = entriesForRange(role: .work, start: yearStart, end: yearEnd)
+        // One config query for the whole year — every month may fall back up to 12 months
+        let yearConfigs = configEvents(from: cal.date(byAdding: .month, value: -12, to: yearStart)!,
+                                       to: yearEnd)
         let today = Date()
 
         return (1...12).compactMap { month -> MonthRevenueSummary? in
@@ -544,7 +598,7 @@ class CalendarManager: ObservableObject {
             let totalRounded = entries.reduce(0.0) { $0 + $1.roundedDuration }
 
             var rateMap: [String: Double] = [:]
-            if let projects = loadMonthConfig(for: monthStart)?.projects {
+            if let projects = decodeMostRecentConfig(from: yearConfigs, before: monthStart)?.projects {
                 for p in projects { if let r = p.hourlyRate { rateMap[p.name] = r } }
             }
 
@@ -575,7 +629,7 @@ class CalendarManager: ObservableObject {
     func refreshCurrentMonthProjects() {
         ekQueue.async { [weak self] in
             guard let self, self.hasAccess else { return }
-            if let config = self.loadMonthConfig(for: Date()) {
+            if let config = self.loadMonthConfigOnQueue(for: Date()) {
                 DispatchQueue.main.async { self.currentMonthProjects = config.projects }
             }
         }

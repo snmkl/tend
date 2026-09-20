@@ -41,10 +41,13 @@ final class HotKeysController {
 
 	// MARK: - Registration
 
-	static func register(_ hotKey: HotKey) {
+	/// Registers the hot key with the system. Returns false when the system
+	/// refuses it — typically because another app already owns the combination.
+	@discardableResult
+	static func register(_ hotKey: HotKey) -> Bool {
         // Don't register an already registered HotKey
         if hotKeys.values.first(where: { $0.identifier == hotKey.identifier }) != nil {
-            return
+            return true
         }
 
 		// Increment the count which will become out next ID
@@ -68,14 +71,17 @@ final class HotKeysController {
 
 		// Ensure registration worked
 		guard registerError == noErr, eventHotKey != nil else {
-			return
+			hotKeys.removeValue(forKey: box.carbonHotKeyID)
+			return false
 		}
 
 		// Store the event so we can unregister it later
 		box.carbonEventHotKey = eventHotKey
+		hotKey.isRegistered = true
 
 		// Setup the event handler if needed
 		updateEventHandler()
+		return true
 	}
 
 	static func unregister(_ hotKey: HotKey) {
@@ -89,6 +95,7 @@ final class HotKeysController {
 
 		// Destroy the box
 		box.hotKey = nil
+		hotKey.isRegistered = false
 		hotKeys.removeValue(forKey: box.carbonHotKeyID)
 	}
 

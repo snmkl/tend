@@ -123,7 +123,10 @@ struct ProjectManagerView: View {
     }
 
     private func loadConfig() {
-        projects = calendarManager.loadMonthConfig(for: Date())?.projects ?? []
+        Task {
+            let config = await calendarManager.loadMonthConfig(for: Date())
+            await MainActor.run { projects = config?.projects ?? [] }
+        }
     }
 
     private func addProject() {

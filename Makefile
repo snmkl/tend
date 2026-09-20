@@ -17,19 +17,22 @@ APP_BUNDLE   := $(BUILD_DIR)/$(APP_NAME).app
 CONTENTS     := $(APP_BUNDLE)/Contents
 MACOS_DIR    := $(CONTENTS)/MacOS
 RESOURCES    := $(CONTENTS)/Resources
+SLICES_DIR   := $(BUILD_DIR)/slices
 
 # Compiler settings
+# swiftc honours a single -target (and rejects -arch without full Xcode), so a
+# universal binary needs one compile pass per architecture, merged with lipo.
 SWIFT        := swiftc
+ARCHS        := arm64 x86_64
 SWIFTFLAGS   := -swift-version 5 \
-                -sdk $(shell xcrun --sdk macosx --show-sdk-path) \
-                -target arm64-apple-macosx$(MIN_MACOS) \
-                -target x86_64-apple-macosx$(MIN_MACOS)
+                -sdk $(shell xcrun --sdk macosx --show-sdk-path)
 
 # Frameworks
 FRAMEWORKS   := -framework Cocoa \
                 -framework SwiftUI \
                 -framework EventKit \
-                -framework Combine
+                -framework Combine \
+                -framework AVFoundation
 
 # Source files
 SOURCES      := $(wildcard $(SRC_DIR)/*.swift)
@@ -53,10 +56,16 @@ release: SWIFTFLAGS += -O -whole-module-optimization
 release: clean build
 	@echo "✓ Release build complete"
 
-# The main executable
-$(EXECUTABLE): $(SOURCES) | $(MACOS_DIR)
-	@echo "→ Compiling Swift sources..."
-	@$(SWIFT) $(SWIFTFLAGS) $(FRAMEWORKS) -o $@ $(SOURCES)
+# The main executable — compiled once per architecture, then merged
+$(EXECUTABLE): $(SOURCES) | $(MACOS_DIR) $(SLICES_DIR)
+	@echo "→ Compiling Swift sources for $(ARCHS)..."
+	@for arch in $(ARCHS); do \
+		echo "   • $$arch"; \
+		$(SWIFT) $(SWIFTFLAGS) -target $$arch-apple-macosx$(MIN_MACOS) $(FRAMEWORKS) \
+			-o $(SLICES_DIR)/$(APP_NAME)-$$arch $(SOURCES) || exit 1; \
+	done
+	@lipo -create -output $@ $(foreach arch,$(ARCHS),$(SLICES_DIR)/$(APP_NAME)-$(arch))
+	@echo "✓ Universal binary: $$(lipo -archs $@)"
 	@echo "→ Code signing..."
 	@codesign --force --deep --sign - \
 		--entitlements $(RES_DIR)/Tend.entitlements \
@@ -79,6 +88,9 @@ $(CONTENTS):
 	@mkdir -p $@
 
 $(RESOURCES):
+	@mkdir -p $@
+
+$(SLICES_DIR):
 	@mkdir -p $@
 
 # =============================================================================

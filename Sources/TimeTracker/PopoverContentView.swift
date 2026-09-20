@@ -16,6 +16,9 @@ extension Color {
     // Accent (live tracking only)
     static let bRed       = Color(red: 1.0, green: 0.22, blue: 0.22)
 
+    // Accent (break sessions)
+    static let bCalm      = Color(red: 0.55, green: 0.78, blue: 0.68)
+
     // UI chrome
     static let bBorder    = Color(white: 0.36)
     static let bInputBg   = Color(white: 0.14)
@@ -82,10 +85,13 @@ struct PopoverContentView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
     @ObservedObject var calendarManager: CalendarManager
     @ObservedObject var projectHistory: ProjectHistoryManager
+    @ObservedObject var breakManager: BreakManager
     let backupManager: BackupManager?
 
     let onStartTracking: (String, String) -> Void
     let onStopTracking: () -> Void
+    let onStartBreak: () -> Void
+    let onEndBreak: () -> Void
     let onQuit: () -> Void
 
     @State private var showProjectManager = false
@@ -132,7 +138,12 @@ struct PopoverContentView: View {
 
             divider.padding(.vertical, 10)
 
-            if timeTrackingManager.isTracking {
+            if breakManager.isOnBreak {
+                BreakStatusView(
+                    breakManager: breakManager,
+                    onEndBreak: onEndBreak
+                )
+            } else if timeTrackingManager.isTracking {
                 TrackingStatusView(
                     timeTrackingManager: timeTrackingManager,
                     onStopTracking: onStopTracking
@@ -146,6 +157,17 @@ struct PopoverContentView: View {
             }
 
             HStack {
+                if !breakManager.isOnBreak {
+                    Button(action: onStartBreak) {
+                        Text("[break]")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(.bTextDim)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Start a break  ⌘⌥B")
+                    .keyboardShortcut("b", modifiers: .command)
+                }
+
                 Button(action: { showProjectManager = true }) {
                     Text("[settings]")
                         .font(.system(size: 12, design: .monospaced))
@@ -250,6 +272,62 @@ struct TrackingStatusView: View {
     }
 }
 
+// MARK: - Break Status View
+
+struct BreakStatusView: View {
+    @ObservedObject var breakManager: BreakManager
+    let onEndBreak: () -> Void
+
+    @State private var timer: Timer?
+    @State private var displayTime: String = "00:00:00"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("BREAK")
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundColor(.bTextDim)
+                .lineLimit(1)
+
+            Text("bell every minute · lower bell every fifth")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.bText)
+                .lineLimit(1)
+
+            Text(displayTime)
+                .font(.system(size: 40, weight: .regular, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .foregroundColor(.bCalm)
+                .padding(.vertical, 6)
+
+            Button(action: onEndBreak) {
+                ZStack {
+                    Rectangle().fill(Color.white)
+                    Text("END BREAK")
+                        .font(.system(size: 14, weight: .regular, design: .monospaced))
+                        .foregroundColor(.black)
+                }
+                .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("End Break  ⌘↩")
+        }
+        .onAppear { startDisplayTimer() }
+        .onDisappear { timer?.invalidate() }
+    }
+
+    private func startDisplayTimer() {
+        updateDisplayTime()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            updateDisplayTime()
+        }
+    }
+
+    private func updateDisplayTime() {
+        displayTime = breakManager.formattedTime
+    }
+}
+
 // MARK: - Today Stats View
 
 struct TodayStatsView: View {
@@ -264,6 +342,12 @@ struct TodayStatsView: View {
             Text(formatDuration(calendarManager.todaysTotalTime))
                 .font(.system(size: 14, weight: .regular, design: .monospaced))
                 .foregroundColor(.bText)
+
+            if calendarManager.todaysBreakTime > 0 {
+                Text("☾ \(formatDuration(calendarManager.todaysBreakTime))")
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            }
 
             Spacer()
 

@@ -24,8 +24,11 @@ class DemoCalendarManager: CalendarManager {
     // MARK: - Published state
 
     override func refreshTodaysTotal() {
-        // 3h 45m of completed work shown for today
-        DispatchQueue.main.async { self.todaysTotalTime = (3 * 60 + 45) * 60 }
+        // 3h 45m of work and a 25m break shown for today
+        DispatchQueue.main.async {
+            self.todaysTotalTime = (3 * 60 + 45) * 60
+            self.todaysBreakTime = 25 * 60
+        }
     }
 
     override func refreshCurrentMonthProjects() {
@@ -51,8 +54,8 @@ class DemoCalendarManager: CalendarManager {
 
     // MARK: - Write ops (no-op)
 
-    override func saveTimeEntry(project: String, description: String, start: Date, end: Date) {}
-    override func loadMonthConfig(for date: Date) -> MonthConfig? { MonthConfig(projects: Self.demoProjects) }
+    override func saveEntry(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {}
+    override func loadMonthConfig(for date: Date) async -> MonthConfig? { MonthConfig(projects: Self.demoProjects) }
     override func saveMonthConfig(_ config: MonthConfig, for date: Date) async {}
 
     // MARK: - Demo projects
@@ -95,12 +98,13 @@ class DemoCalendarManager: CalendarManager {
         while weekStart <= currentWeekStart && weekStart < nextMonthStart {
             let weekEnd   = cal.date(byAdding: .day, value: 7, to: weekStart)!
             let isCurrent = weekStart == currentWeekStart
+            let weekIndex = pastWeekIndex
 
             let summaries: [ProjectSummary]
             if isCurrent {
                 summaries = buildCurrentWeekSummaries(weekStart: weekStart)
             } else {
-                summaries = buildPastWeekSummaries(index: pastWeekIndex)
+                summaries = buildPastWeekSummaries(index: weekIndex)
                 pastWeekIndex += 1
             }
 
@@ -113,13 +117,16 @@ class DemoCalendarManager: CalendarManager {
                 weekStart: weekStart,
                 weekEnd: weekEnd,
                 summaries: summaries,
-                isCurrentWeek: isCurrent
+                isCurrentWeek: isCurrent,
+                breakDuration: isCurrent ? 25 * 60 : Self.pastWeekBreakMinutes[weekIndex % Self.pastWeekBreakMinutes.count] * 60
             ))
             weekStart = weekEnd
         }
 
         return MonthSummary(monthStart: monthStart, weekBlocks: weekBlocks)
     }
+
+    private static let pastWeekBreakMinutes: [Double] = [45, 30, 20, 35]
 
     // MARK: - Current week entries
 

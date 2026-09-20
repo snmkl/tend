@@ -15,15 +15,19 @@ public final class HotKey {
 	public let keyCombo: KeyCombo
 	public var keyDownHandler: Handler?
 	public var keyUpHandler: Handler?
-    public var isPaused = false {
-        didSet {
-            if isPaused {
-                HotKeysController.unregister(self)
-            } else {
-                HotKeysController.register(self)
-            }
-        }
-    }
+	public var isPaused = false {
+		didSet {
+			if isPaused {
+				HotKeysController.unregister(self)
+			} else {
+				HotKeysController.register(self)
+			}
+		}
+	}
+
+	/// True when the system accepted the combination. False means another app
+	/// already owns it, so the handler will never fire.
+	public internal(set) var isRegistered = false
 
 	// MARK: - Initializers
 

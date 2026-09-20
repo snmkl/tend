@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import EventKit
 
 class BackupManager {
     private let calendarManager: CalendarManager
@@ -38,13 +37,13 @@ class BackupManager {
             return false
         }
 
-        let entries = getAllEntries()
+        let entries = await getAllEntries()
         guard !entries.isEmpty else {
             print("ℹ️ No entries to backup")
             return false
         }
 
-        let csv = generateCSV(from: entries)
+        let csv = await generateCSV(from: entries)
 
         do {
             try FileManager.default.createDirectory(at: backupFolderURL, withIntermediateDirectories: true)
@@ -99,25 +98,16 @@ class BackupManager {
         return Date().timeIntervalSince(lastBackup) / 3600 >= 24
     }
 
-    private func getAllEntries() -> [TimeEntry] {
-        guard let tendCalendar = calendarManager.getTendCalendar() else { return [] }
-
+    /// All entries from the last two years, oldest first.
+    private func getAllEntries() async -> [TimeEntry] {
         let now = Date()
         let twoYearsAgo = Calendar.current.date(byAdding: .year, value: -2, to: now)!
 
-        let predicate = calendarManager.eventStore.predicateForEvents(
-            withStart: twoYearsAgo,
-            end: now,
-            calendars: [tendCalendar]
-        )
-
-        return calendarManager.eventStore.events(matching: predicate)
-            .filter { $0.title != "TEND_CONFIG" }
-            .map { calendarManager.parseTimeEntryPublic(from: $0) }
+        return await calendarManager.entries(from: twoYearsAgo, to: now)
             .sorted { $0.startDate < $1.startDate }
     }
 
-    private func generateCSV(from entries: [TimeEntry]) -> String {
+    private func generateCSV(from entries: [TimeEntry]) async -> String {
         var csv = "Start,End,Project,Description,Duration (min),Rounded (min),Rate (€/hr),Billed (€)\n"
 
         let dateFormatter = DateFormatter()
@@ -134,7 +124,12 @@ class BackupManager {
             let durationMin = Int(entry.duration / 60)
             let roundedMin = Int(entry.roundedDuration / 60)
 
-            let rate = getRateForEntry(entry, configCache: &configCache)
+            let key = monthKey(for: entry.startDate)
+            if !configCache.keys.contains(key) {
+                configCache[key] = await calendarManager.loadMonthConfig(for: entry.startDate)
+            }
+
+            let rate = configCache[key]??.projects.first { $0.name == entry.project }?.hourlyRate
             let rateStr = rate.map { String(format: "%.2f", $0) } ?? ""
             let billed: String
             if let r = rate {
@@ -147,14 +142,6 @@ class BackupManager {
         }
 
         return csv
-    }
-
-    private func getRateForEntry(_ entry: TimeEntry, configCache: inout [String: MonthConfig?]) -> Double? {
-        let key = monthKey(for: entry.startDate)
-        if !configCache.keys.contains(key) {
-            configCache[key] = calendarManager.loadMonthConfig(for: entry.startDate)
-        }
-        return configCache[key]??.projects.first { $0.name == entry.project }?.hourlyRate
     }
 
     private func monthKey(for date: Date) -> String {

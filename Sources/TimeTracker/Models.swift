@@ -34,6 +34,19 @@ extension TimeInterval {
         let seconds = totalSeconds % 60
         return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
     }
+
+    /// Menu bar format: MM:SS, or HH:MM:SS once past an hour.
+    func formattedMenuBarTime() -> String {
+        let totalSeconds = Int(self)
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            return String(format: "%02d:%02d", minutes, seconds)
+        }
+    }
 }
 
 // MARK: - Time Entry Models
@@ -88,6 +101,12 @@ struct WeekBlock {
     let weekEnd: Date   // exclusive (start of next week)
     let summaries: [ProjectSummary]
     let isCurrentWeek: Bool
+    /// Unbilled break time recorded that week.
+    var breakDuration: TimeInterval = 0
+
+    var hasBreaks: Bool { breakDuration > 0 }
+    var formattedBreakDuration: String { breakDuration.formattedHourMinutes() }
+    var formattedBreakDurationCompact: String { breakDuration.formattedHourMinutesCompact() }
 
     var totalDuration: TimeInterval     { summaries.reduce(0) { $0 + $1.totalDuration } }
     var totalRoundedDuration: TimeInterval { summaries.reduce(0) { $0 + $1.totalRoundedDuration } }
@@ -126,6 +145,8 @@ struct MonthSummary {
 
     var totalDuration: TimeInterval     { weekBlocks.reduce(0) { $0 + $1.totalDuration } }
     var totalRoundedDuration: TimeInterval { weekBlocks.reduce(0) { $0 + $1.totalRoundedDuration } }
+    var totalBreakDuration: TimeInterval { weekBlocks.reduce(0) { $0 + $1.breakDuration } }
+    var hasBreaks: Bool { weekBlocks.contains { $0.hasBreaks } }
 
     var totalBilledAmount: Double? {
         let amounts = weekBlocks.compactMap { $0.totalBilledAmount }

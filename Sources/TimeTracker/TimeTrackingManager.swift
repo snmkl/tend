@@ -23,25 +23,12 @@ class TimeTrackingManager: ObservableObject {
     }
     
     var formattedTime: String {
-        let seconds = elapsedSeconds
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let secs = seconds % 60
-        return String(format: "%02d:%02d:%02d", hours, minutes, secs)
+        TimeInterval(elapsedSeconds).formattedHourMinuteSeconds()
     }
 
     /// Menu bar format: MM:SS or HH:MM:SS (only shows hours if >= 1 hour)
     var menuBarFormattedTime: String {
-        let seconds = elapsedSeconds
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let secs = seconds % 60
-
-        if hours > 0 {
-            return String(format: "%02d:%02d:%02d", hours, minutes, secs)
-        } else {
-            return String(format: "%02d:%02d", minutes, secs)
-        }
+        TimeInterval(elapsedSeconds).formattedMenuBarTime()
     }
     
     // MARK: - Tracking Control

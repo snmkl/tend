@@ -175,6 +175,24 @@ struct WeeklySummaryView: View {
                 }
             }
 
+            // Break row — unbilled, so it sits dimmed below the totals
+            if s.hasBreaks {
+                HStack(spacing: 0) {
+                    Text("BREAK")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                        .frame(width: projColW, alignment: .leading)
+                    ForEach(weeks, id: \.weekStart) { week in
+                        matrixCell(
+                            week.hasBreaks ? week.formattedBreakDurationCompact : "—",
+                            color: week.hasBreaks ? .bTextDim : Color(white: 0.35),
+                            isCurrentWeek: week.isCurrentWeek,
+                            width: weekCellW
+                        )
+                    }
+                }
+            }
+
             // Revenue row — only rendered when at least one week has billing configured
             if hasRevenue {
                 HStack(spacing: 0) {
@@ -230,6 +248,11 @@ struct WeeklySummaryView: View {
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
                     .foregroundColor(.bText)
                 Spacer()
+                if week.hasBreaks {
+                    Text("☾ \(week.formattedBreakDuration)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                }
                 Text(week.formattedTotalRounded)
                     .font(.system(size: 15, weight: .regular, design: .monospaced))
                     .foregroundColor(.bText)
