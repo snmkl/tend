@@ -44,6 +44,27 @@ EXECUTABLE   := $(MACOS_DIR)/$(APP_NAME)
 
 .PHONY: all build release run run-demo run-demo-foreground install uninstall login-item login-item-remove clean help check
 
+# Tend is ad-hoc signed, and macOS matches its Calendar grant against that exact
+# signature. Replacing the binary of a running copy leaves the system unable to
+# resolve its code identity, the calendar daemon starts refusing it, and the app
+# loses all calendar data until it is relaunched. So: warn on build, refuse on install.
+RUNNING_APP := $(shell pgrep -f "$(APP_NAME).app/Contents/MacOS/$(APP_NAME)" | head -1)
+
+define RUNNING_APP_WARNING
+if [ -n "$(RUNNING_APP)" ]; then \
+	echo "⚠️  $(APP_NAME) is running (pid $(RUNNING_APP)) — replacing its binary revokes"; \
+	echo "   its calendar access until you quit and reopen it."; \
+fi
+endef
+
+define RUNNING_APP_GUARD
+@if [ -n "$(RUNNING_APP)" ]; then \
+	echo "❌ $(APP_NAME) is running (pid $(RUNNING_APP)). Quit it first — replacing the"; \
+	echo "   binary revokes its calendar access (⌘Q in the popover, then re-run)."; \
+	exit 1; \
+fi
+endef
+
 # Default target
 all: build
 
@@ -58,6 +79,7 @@ release: clean build
 
 # The main executable — compiled once per architecture, then merged
 $(EXECUTABLE): $(SOURCES) | $(MACOS_DIR) $(SLICES_DIR)
+	@$(RUNNING_APP_WARNING)
 	@echo "→ Compiling Swift sources for $(ARCHS)..."
 	@for arch in $(ARCHS); do \
 		echo "   • $$arch"; \
@@ -118,10 +140,15 @@ run-foreground: build
 	@$(EXECUTABLE)
 
 # Install to /Applications
-install: release
+install: check-not-running release
 	@echo "→ Installing to /Applications..."
 	@cp -r $(APP_BUNDLE) /Applications/
 	@echo "✓ Installed to /Applications/$(APP_NAME).app"
+
+# Refuses to touch /Applications while the app it is about to replace is running
+.PHONY: check-not-running
+check-not-running:
+	$(RUNNING_APP_GUARD)
 
 # Uninstall from /Applications
 uninstall:
