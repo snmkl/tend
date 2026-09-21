@@ -205,6 +205,21 @@ struct MonthConfig: Codable {
     }
 }
 
+// MARK: - Pending Entries
+
+/// A finished session that could not be written to the calendar yet. EventKit can
+/// fail (stale store, revoked access) and the tracked time must not be lost with it.
+struct PendingEntry: Codable {
+    let role: String
+    let title: String
+    let notes: String
+    let isFree: Bool
+    let start: Date
+    let end: Date
+
+    var calendarRole: CalendarRole { CalendarRole(rawValue: role) ?? .work }
+}
+
 // MARK: - Project History Models
 
 struct ProjectHistoryItem {

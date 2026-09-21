@@ -55,6 +55,10 @@ class DemoCalendarManager: CalendarManager {
     // MARK: - Write ops (no-op)
 
     override func saveEntry(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {}
+
+    /// Demo must never write to the user's calendars — not even by draining
+    /// entries a real session left behind.
+    override func flushPendingEntries() {}
     override func loadMonthConfig(for date: Date) async -> MonthConfig? { MonthConfig(projects: Self.demoProjects) }
     override func saveMonthConfig(_ config: MonthConfig, for date: Date) async {}
 

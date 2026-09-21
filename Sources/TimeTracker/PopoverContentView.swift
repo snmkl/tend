@@ -177,6 +177,13 @@ struct PopoverContentView: View {
                 .help("Manage Projects  ⌘,")
                 .keyboardShortcut(",", modifiers: .command)
 
+                if !calendarManager.pendingEntries.isEmpty {
+                    Text("[! \(calendarManager.pendingEntries.count) unsaved]")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.bRed)
+                        .help("These sessions could not be written to your calendar yet. Tend keeps retrying and will save them automatically.")
+                }
+
                 Spacer()
 
                 Button(action: onQuit) {

@@ -234,28 +234,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if granted {
                     self.calendarManager.refreshCurrentMonthProjects()
                     self.calendarManager.prefetchMonthSummary()
+                    // Anything a failed write left behind gets another chance
+                    self.calendarManager.flushPendingEntries()
                 } else {
-                    self.showCalendarAccessAlert()
+                    self.calendarManager.showCalendarAccessAlert()
                 }
             }
         }
     }
     
-    private func showCalendarAccessAlert() {
-        let alert = NSAlert()
-        alert.messageText = "Calendar Access Required"
-        alert.informativeText = "Tend needs calendar access to save your time entries. Please grant access in System Settings > Privacy & Security > Calendars."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Later")
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-                NSWorkspace.shared.open(url)
-            }
-        }
-    }
-
     // MARK: - Global Hotkeys (Command+Option+T, Command+Option+B)
 
     private func setupGlobalHotkey() {

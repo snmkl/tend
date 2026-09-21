@@ -16,7 +16,7 @@ import Combine
 /// Which dedicated calendar an entry belongs to. Work entries feed the billing
 /// summaries; break entries are kept in their own calendar so unbillable time
 /// can never leak into revenue figures.
-enum CalendarRole {
+enum CalendarRole: String {
     case work
     case breaks
 
@@ -44,6 +44,9 @@ class CalendarManager: ObservableObject {
 
     @Published var todaysTotalTime: TimeInterval = 0
     @Published var todaysBreakTime: TimeInterval = 0
+    /// Sessions written to defaults because the calendar write failed. Surfaced so a
+    /// stuck save can't go unnoticed.
+    @Published var pendingEntries: [PendingEntry] = []
     @Published var currentMonthProjects: [ProjectDefinition] = []
     @Published var currentMonthSummary: MonthSummary?
 
@@ -51,6 +54,8 @@ class CalendarManager: ObservableObject {
     private let ekQueue = DispatchQueue(label: "tend.eventkit", qos: .userInitiated)
     // Cached calendar identifiers so we don't scan all calendars on every operation
     private var cachedCalendarIds: [CalendarRole: String] = [:]
+    private static let pendingEntriesKey = "Tend.pendingEntries"
+    private var hasReportedAccessProblem = false
 
     /// Runs `work` on `ekQueue` and resumes with its result.
     /// Callable from any executor; only the queue ever touches the event store.
@@ -61,7 +66,48 @@ class CalendarManager: ObservableObject {
     }
 
     init() {
+        pendingEntries = loadPendingEntries()
+        observeStoreChanges()
         refreshTodaysTotal()
+    }
+
+    /// EventKit posts this whenever the calendar database changes underneath us —
+    /// an iCloud resync, a Calendar.app edit, a daemon restart. Without it the store
+    /// keeps serving a stale cache, which shows up as an app with no calendars at all.
+    private func observeStoreChanges() {
+        NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged,
+            object: eventStore,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleStoreChange()
+        }
+    }
+
+    private func handleStoreChange() {
+        ekQueue.async { [weak self] in
+            guard let self else { return }
+
+            // `reset()` is the documented response to this notification: it drops the
+            // store's caches so the next query re-reads the database.
+            self.eventStore.reset()
+            // Identifiers can be re-issued after a resync, so cached ones are worthless
+            self.cachedCalendarIds.removeAll()
+
+            let totals = self.computeTodayTotals()
+            let summary = self.buildMonthSummary(for: Date())
+            let projects = self.loadMonthConfigOnQueue(for: Date())?.projects
+
+            DispatchQueue.main.async {
+                self.todaysTotalTime = totals.work
+                self.todaysBreakTime = totals.breaks
+                self.currentMonthSummary = summary
+                if let projects { self.currentMonthProjects = projects }
+            }
+
+            // A resync is exactly when a write that failed earlier can succeed
+            self.flushPendingEntriesOnQueue()
+        }
     }
     
     // =========================================================
@@ -110,15 +156,16 @@ class CalendarManager: ObservableObject {
     /// Caches the calendar identifier to avoid scanning all calendars on every call.
     /// MUST run on `ekQueue`.
     private func getOrCreateCalendar(role: CalendarRole) -> EKCalendar? {
+        let calendars = allCalendars()
+
         // Fast path: use cached identifier
         if let id = cachedCalendarIds[role],
-           let cached = eventStore.calendars(for: .event).first(where: { $0.calendarIdentifier == id }) {
+           let cached = calendars.first(where: { $0.calendarIdentifier == id }) {
             return cached
         }
 
         // Scan for existing calendar by name
-        let existingCalendars = eventStore.calendars(for: .event)
-        if let existing = existingCalendars.first(where: { $0.title == role.calendarName }) {
+        if let existing = calendars.first(where: { $0.title == role.calendarName }) {
             cachedCalendarIds[role] = existing.calendarIdentifier
             return existing
         }
@@ -196,46 +243,123 @@ class CalendarManager: ObservableObject {
 
     /// Saves a session as an event in `role`'s calendar.
     /// Runs off the main thread so the main thread is never blocked.
+    ///
+    /// A session that cannot be written is kept in defaults and retried later —
+    /// EventKit hiccups must never cost tracked time.
     func saveEntry(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {
         guard hasAccess else {
-            print("❌ No calendar access - cannot save entry")
-            showSaveErrorAlert(message: "Calendar access denied. Please grant access in System Settings > Privacy & Security > Calendars.")
+            print("❌ No calendar access — keeping \"\(title)\" for retry")
+            showCalendarAccessAlert()
+            ekQueue.async { [weak self] in
+                self?.enqueuePendingEntry(role: role, title: title, notes: notes,
+                                          isFree: isFree, start: start, end: end)
+            }
             return
         }
 
         ekQueue.async { [weak self] in
             guard let self else { return }
 
-            guard let calendar = self.getOrCreateCalendar(role: role) else {
-                print("❌ Could not get or create the \(role.calendarName) calendar")
-                self.showSaveErrorAlert(message: "Failed to create or find the \(role.calendarName) calendar. Please check Calendar.app.")
+            guard self.write(role: role, title: title, notes: notes,
+                             isFree: isFree, start: start, end: end) else {
+                self.enqueuePendingEntry(role: role, title: title, notes: notes,
+                                         isFree: isFree, start: start, end: end)
                 return
             }
 
-            let event = EKEvent(eventStore: self.eventStore)
-            event.title = title
-            event.startDate = start
-            event.endDate = end
-            event.calendar = calendar
-            event.notes = notes
-            event.availability = isFree ? .free : .busy
-            // EventKit has no API for a calendar's default alert; an event with no
-            // alarms still shows Calendar.app's "(default)". Clear it explicitly.
-            event.alarms = []
+            // The store is working again — drain anything queued earlier
+            self.flushPendingEntriesOnQueue()
+        }
+    }
 
-            do {
-                try self.eventStore.save(event, span: .thisEvent)
-                print("✓ Saved: \"\(title)\" to \(role.calendarName)")
+    /// Performs the EventKit write. MUST run on `ekQueue`.
+    private func write(role: CalendarRole, title: String, notes: String, isFree: Bool, start: Date, end: Date) -> Bool {
+        guard let calendar = getOrCreateCalendar(role: role) else {
+            print("❌ Could not get or create the \(role.calendarName) calendar (\(storeDiagnostics()))")
+            return false
+        }
 
-                let totals = self.computeTodayTotals()
-                DispatchQueue.main.async {
-                    self.todaysTotalTime = totals.work
-                    self.todaysBreakTime = totals.breaks
-                }
-            } catch {
-                print("❌ Failed to save event: \(error)")
-                self.showSaveErrorAlert(message: "Failed to save time entry: \(error.localizedDescription)")
-            }
+        let event = EKEvent(eventStore: eventStore)
+        event.title = title
+        event.startDate = start
+        event.endDate = end
+        event.calendar = calendar
+        event.notes = notes
+        event.availability = isFree ? .free : .busy
+        // EventKit has no API for a calendar's default alert; an event with no
+        // alarms still shows Calendar.app's "(default)". Clear it explicitly.
+        event.alarms = []
+
+        do {
+            try eventStore.save(event, span: .thisEvent)
+            print("✓ Saved: \"\(title)\" to \(role.calendarName)")
+            hasReportedAccessProblem = false
+            publishTodayTotals()
+            return true
+        } catch {
+            print("❌ Failed to save event: \(error) (\(storeDiagnostics()))")
+            return false
+        }
+    }
+
+    // MARK: - Unwritten entries
+
+    /// Retries every session that could not be written earlier, oldest first.
+    /// Callable from any context.
+    func flushPendingEntries() {
+        ekQueue.async { [weak self] in
+            self?.flushPendingEntriesOnQueue()
+        }
+    }
+
+    /// MUST run on `ekQueue`.
+    private func enqueuePendingEntry(role: CalendarRole, title: String, notes: String, isFree: Bool, start: Date, end: Date) {
+        var pending = loadPendingEntries()
+        pending.append(PendingEntry(role: role.rawValue, title: title, notes: notes,
+                                    isFree: isFree, start: start, end: end))
+        pendingEntries = pending
+        savePendingEntries(pending)
+        print("⚠️ \(pending.count) unsaved entr\(pending.count == 1 ? "y" : "ies") queued for retry")
+    }
+
+    /// Stops at the first failure, so a still-broken store doesn't spin.
+    /// MUST run on `ekQueue`.
+    private func flushPendingEntriesOnQueue() {
+        var queue = loadPendingEntries()
+        guard !queue.isEmpty else { return }
+
+        let queued = queue.count
+        while let entry = queue.first {
+            guard write(role: entry.calendarRole, title: entry.title, notes: entry.notes,
+                        isFree: entry.isFree, start: entry.start, end: entry.end) else { break }
+            queue.removeFirst()
+        }
+
+        guard queue.count != queued else { return }
+
+        pendingEntries = queue
+        savePendingEntries(queue)
+        print("✓ Recovered \(queued - queue.count) queued entr\(queued - queue.count == 1 ? "y" : "ies")")
+    }
+
+    /// MUST run on `ekQueue`.
+    private func loadPendingEntries() -> [PendingEntry] {
+        guard let data = UserDefaults.standard.data(forKey: Self.pendingEntriesKey) else { return [] }
+        return (try? JSONDecoder().decode([PendingEntry].self, from: data)) ?? []
+    }
+
+    /// MUST run on `ekQueue`.
+    private func savePendingEntries(_ entries: [PendingEntry]) {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        UserDefaults.standard.set(data, forKey: Self.pendingEntriesKey)
+    }
+
+    /// MUST run on `ekQueue`.
+    private func publishTodayTotals() {
+        let totals = computeTodayTotals()
+        DispatchQueue.main.async {
+            self.todaysTotalTime = totals.work
+            self.todaysBreakTime = totals.breaks
         }
     }
 
@@ -253,17 +377,6 @@ class CalendarManager: ObservableObject {
         return "\(Int(duration) / 3600)h \((Int(duration) % 3600) / 60)m \(Int(duration) % 60)s"
     }
 
-    private func showSaveErrorAlert(message: String) {
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.messageText = "Save Failed"
-            alert.informativeText = message
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-        }
-    }
-    
     // MARK: - Notifications
     
     private func showNoAccessNotification() {
@@ -278,7 +391,64 @@ class CalendarManager: ObservableObject {
     /// The existing calendar for `role`, if there is one.
     /// MUST run on `ekQueue`.
     private func tendCalendar(role: CalendarRole) -> EKCalendar? {
-        eventStore.calendars(for: .event).first { $0.title == role.calendarName }
+        allCalendars().first { $0.title == role.calendarName }
+    }
+
+    /// The store's calendars, recovering once from the stale-empty state EventKit
+    /// gets into after a resync or a daemon restart: every query returns nothing,
+    /// which is what an app with "no calendars" and a failing save looks like.
+    /// MUST run on `ekQueue`.
+    private func allCalendars() -> [EKCalendar] {
+        let calendars = eventStore.calendars(for: .event)
+        guard calendars.isEmpty, eventStore.sources.isEmpty else {
+            hasReportedAccessProblem = false
+            return calendars
+        }
+
+        print("⚠️ EventKit returned no calendars and no sources — resetting the store")
+        eventStore.reset()
+        cachedCalendarIds.removeAll()
+
+        let recovered = eventStore.calendars(for: .event)
+        print("   after reset: \(recovered.count) calendars, \(eventStore.sources.count) sources, "
+              + "authorization=\(EKEventStore.authorizationStatus(for: .event).rawValue)")
+
+        // Still nothing: the grant itself is stale (an ad-hoc build changes the
+        // signature) and only the user can restore it
+        if recovered.isEmpty { showCalendarAccessAlert() }
+        return recovered
+    }
+
+    /// Printed alongside write failures so the next occurrence is diagnosable.
+    /// MUST run on `ekQueue`.
+    private func storeDiagnostics() -> String {
+        let authorization = EKEventStore.authorizationStatus(for: .event)
+        return "calendars=\(eventStore.calendars(for: .event).count) "
+            + "sources=\(eventStore.sources.count) "
+            + "authorization=\(authorization.rawValue)"
+    }
+
+    /// Tells the user their calendars are unreachable. Once per session, and only
+    /// when acting is up to them — a write that failed while access is fine is
+    /// queued instead of interrupting.
+    func showCalendarAccessAlert() {
+        guard !hasReportedAccessProblem else { return }
+        hasReportedAccessProblem = true
+
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Calendar Access Required"
+            alert.informativeText = "Tend could not read your calendars. Grant access in System Settings > Privacy & Security > Calendars, then quit and reopen Tend."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Open System Settings")
+            alert.addButton(withTitle: "Later")
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
     }
 
     // MARK: - Entry Parsing
