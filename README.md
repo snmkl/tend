@@ -40,3 +40,21 @@ Open Tend from Applications. It appears in the menu bar with no dock icon.
 
 Time entries are stored in a calendar called **Tend** inside iCloud Calendar.
 Breaks go to **Tend Breaks**, so they never appear in billing totals.
+
+## Status line
+
+Tend keeps `~/Library/Application Support/Tend/status.txt` current — the
+formatted line, rewritten once a second only while a session is running:
+
+```
+acme 00:42 · 3h25 today · 34h00 W45
+```
+
+and `status.json` alongside it with the raw numbers (`sessionStarted`,
+`todayWork`, `weekRoundedSeconds`, `pendingEntries`, …). No helper script, no IPC;
+reading the line is one `cat`:
+
+```tmux
+set -g status-interval 1
+set -g status-right '#(cat "$HOME/Library/Application Support/Tend/status.txt") %H:%M'
+```

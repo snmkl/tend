@@ -24,16 +24,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let calendarManager: CalendarManager = AppDelegate.isDemo ? DemoCalendarManager() : CalendarManager()
     let projectHistory: ProjectHistoryManager = AppDelegate.isDemo ? DemoProjectHistoryManager() : ProjectHistoryManager()
     private var backupManager: BackupManager?
+    private var statusPublisher: StatusPublisher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Initialize backupManager before setupMenuBar so the popover gets the real reference
         backupManager = BackupManager(calendarManager: calendarManager)
+        statusPublisher = StatusPublisher(timeTracking: timeTrackingManager,
+                                          breaks: breakManager,
+                                          calendar: calendarManager)
         setupEditMenu()
         setupMenuBar()
         requestCalendarAccess()
         setupGlobalHotkey()
         backupManager?.performDailyBackupIfNeeded()
         observeSleep()
+
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -44,6 +49,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if breakManager.isOnBreak {
             endBreakAndSave()
         }
+        statusPublisher?.publish()
     }
 
     // MARK: - Sleep
@@ -73,6 +79,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         refreshUpdateTimer()
         updateStatusBarDisplay()
+        // The machine is about to freeze: don't wait for the coalescing window.
+        statusPublisher?.publish()
     }
 
     // MARK: - Edit Menu
