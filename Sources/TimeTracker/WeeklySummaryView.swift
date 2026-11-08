@@ -11,11 +11,14 @@ struct WeeklySummaryView: View {
     @ObservedObject var calendarManager: CalendarManager
     @State private var summary: MonthSummary?
     @State private var expandedProjects: Set<String> = []
-    @State private var viewingMonth: Date = Date()
+    /// `nil` while following the current month, so the view rolls over at a month
+    /// boundary instead of freezing on the month it happened to be created in.
+    /// A concrete date means the user navigated back to a past month.
+    @State private var viewingMonth: Date?
 
     private var isViewingCurrentMonth: Bool {
-        let cal = Calendar.current
-        return cal.isDate(viewingMonth, equalTo: Date(), toGranularity: .month)
+        guard let viewingMonth else { return true }
+        return Calendar.current.isDate(viewingMonth, equalTo: Date(), toGranularity: .month)
     }
 
     var body: some View {
@@ -40,14 +43,13 @@ struct WeeklySummaryView: View {
             }
         }
         .onAppear {
-            if summary == nil, let cached = calendarManager.currentMonthSummary, isViewingCurrentMonth {
+            if summary == nil, viewingMonth == nil,
+               let cached = calendarManager.currentMonthSummary {
                 summary = cached
             }
             load()
         }
-        .onChange(of: calendarManager.todaysTotalTime) { _ in
-            if isViewingCurrentMonth { load() }
-        }
+        .onChange(of: calendarManager.refreshToken) { _ in load() }
     }
 
     // MARK: - Month header
@@ -378,25 +380,26 @@ struct WeeklySummaryView: View {
     }
 
     private func load() {
+        let month = viewingMonth ?? Date()
         Task {
-            let result = await calendarManager.getMonthSummary(for: viewingMonth)
+            let result = await calendarManager.getMonthSummary(for: month)
             await MainActor.run { summary = result }
         }
     }
 
     private func previousMonth() {
-        guard let newMonth = Calendar.current.date(byAdding: .month, value: -1, to: viewingMonth) else { return }
+        guard let newMonth = Calendar.current.date(byAdding: .month, value: -1, to: viewingMonth ?? Date()) else { return }
         viewingMonth = newMonth
         expandedProjects.removeAll()
         load()
     }
 
     private func nextMonth() {
-        guard let newMonth = Calendar.current.date(byAdding: .month, value: 1, to: viewingMonth) else { return }
-        if Calendar.current.isDate(newMonth, equalTo: Date(), toGranularity: .month) || newMonth < Date() {
-            viewingMonth = newMonth
-            expandedProjects.removeAll()
-            load()
-        }
+        guard let newMonth = Calendar.current.date(byAdding: .month, value: 1, to: viewingMonth ?? Date()) else { return }
+        // Landing back on the current month resumes following today, so the view
+        // rolls over again at the next month boundary.
+        viewingMonth = Calendar.current.isDate(newMonth, equalTo: Date(), toGranularity: .month) ? nil : newMonth
+        expandedProjects.removeAll()
+        load()
     }
 }

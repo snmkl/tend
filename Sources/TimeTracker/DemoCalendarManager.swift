@@ -55,6 +55,8 @@ class DemoCalendarManager: CalendarManager {
     // MARK: - Write ops (no-op)
 
     override func saveEntry(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {}
+    override func saveTimeEntryImmediately(project: String, description: String, start: Date, end: Date) {}
+    override func saveBreakEntryImmediately(start: Date, end: Date) {}
 
     /// Demo must never write to the user's calendars — not even by draining
     /// entries a real session left behind.

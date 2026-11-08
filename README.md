@@ -12,6 +12,7 @@ Menu bar app for tracking billable time. Entries go straight into iCloud Calenda
 
 - Start a timer for a project with one click
 - Stops save automatically
+- Closing the laptop ends the session and logs it at the moment of sleep
 - Weekly breakdown by client with billing totals
 - Hourly rates per project
 - Rounds up to the nearest 30 minutes

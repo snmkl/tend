@@ -49,6 +49,11 @@ class CalendarManager: ObservableObject {
     @Published var pendingEntries: [PendingEntry] = []
     @Published var currentMonthProjects: [ProjectDefinition] = []
     @Published var currentMonthSummary: MonthSummary?
+    /// Bumped whenever "today" or the calendar contents are re-read. Views that
+    /// cache a build (the month summary carries a week-number snapshot) reload
+    /// on this instead of on a value that may not change — a fresh day with the
+    /// same totals still needs a rebuild, or the previous week stays "current".
+    @Published private(set) var refreshToken = 0
 
     // Serial queue for all EventKit I/O — keeps the event store off the main thread
     private let ekQueue = DispatchQueue(label: "tend.eventkit", qos: .userInitiated)
@@ -68,7 +73,21 @@ class CalendarManager: ObservableObject {
     init() {
         pendingEntries = loadPendingEntries()
         observeStoreChanges()
+        observeDayChanges()
         refreshTodaysTotal()
+    }
+
+    /// Fires at local midnight. Without it a summary built yesterday keeps
+    /// yesterday's week marked current — the bug shows up every Monday.
+    private func observeDayChanges() {
+        NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.refreshTodaysTotal()
+            self?.prefetchMonthSummary()
+        }
     }
 
     /// EventKit posts this whenever the calendar database changes underneath us —
@@ -103,6 +122,7 @@ class CalendarManager: ObservableObject {
                 self.todaysBreakTime = totals.breaks
                 self.currentMonthSummary = summary
                 if let projects { self.currentMonthProjects = projects }
+                self.refreshToken &+= 1
             }
 
             // A resync is exactly when a write that failed earlier can succeed
@@ -241,6 +261,50 @@ class CalendarManager: ObservableObject {
                   start: start, end: end)
     }
 
+    // MARK: - Saving before suspend
+
+    /// Saves a completed work session, finishing before the call returns.
+    func saveTimeEntryImmediately(project: String, description: String, start: Date, end: Date) {
+        saveEntryImmediately(role: .work,
+                             title: "\(project) - \(description)",
+                             notes: Self.notes(project: project, description: description, start: start, end: end),
+                             start: start, end: end)
+    }
+
+    /// Saves a completed break session, finishing before the call returns.
+    func saveBreakEntryImmediately(start: Date, end: Date) {
+        saveEntryImmediately(role: .breaks,
+                             title: "Break",
+                             notes: "Duration: \(Self.durationText(from: start, to: end))\nTracked with Tend",
+                             isFree: true,
+                             start: start, end: end)
+    }
+
+    /// `saveEntry`, but synchronous — returns only once the session is in the
+    /// calendar or in the retry queue.
+    ///
+    /// For the moment before the machine sleeps: the process can be frozen as
+    /// soon as the sleep handler returns, so an async write may never run.
+    func saveEntryImmediately(role: CalendarRole, title: String, notes: String, isFree: Bool = false, start: Date, end: Date) {
+        ekQueue.sync {
+            guard hasAccess else {
+                print("❌ No calendar access — keeping \"\(title)\" for retry")
+                showCalendarAccessAlert()
+                enqueuePendingEntry(role: role, title: title, notes: notes,
+                                    isFree: isFree, start: start, end: end)
+                return
+            }
+
+            if write(role: role, title: title, notes: notes,
+                     isFree: isFree, start: start, end: end) {
+                flushPendingEntriesOnQueue()
+            } else {
+                enqueuePendingEntry(role: role, title: title, notes: notes,
+                                    isFree: isFree, start: start, end: end)
+            }
+        }
+    }
+
     /// Saves a session as an event in `role`'s calendar.
     /// Runs off the main thread so the main thread is never blocked.
     ///
@@ -360,6 +424,7 @@ class CalendarManager: ObservableObject {
         DispatchQueue.main.async {
             self.todaysTotalTime = totals.work
             self.todaysBreakTime = totals.breaks
+            self.refreshToken &+= 1
         }
     }
 
@@ -530,6 +595,7 @@ class CalendarManager: ObservableObject {
             DispatchQueue.main.async {
                 self.todaysTotalTime = totals.work
                 self.todaysBreakTime = totals.breaks
+                self.refreshToken &+= 1
             }
         }
     }
@@ -575,8 +641,19 @@ class CalendarManager: ObservableObject {
 
         let nextMonthStart = cal.date(byAdding: .month, value: 1, to: monthStart)!
 
-        // Single EventKit query for the entire visible range instead of one per week
-        let rangeEnd = min(cal.date(byAdding: .day, value: 7, to: currentWeekStart)!, nextMonthStart)
+        // Every Mon–Sun week shown in the matrix: from the week containing the 1st
+        // up to (and including) the current week.
+        var weekStarts: [Date] = []
+        var cursor = firstWeekStart
+        while cursor <= currentWeekStart && cursor < nextMonthStart {
+            weekStarts.append(cursor)
+            cursor = cal.date(byAdding: .day, value: 7, to: cursor)!
+        }
+
+        // Single EventKit query covering the whole visible range — through the end
+        // of the last block, so a current week that spills into the next month is
+        // still complete.
+        let rangeEnd = weekStarts.last.map { cal.date(byAdding: .day, value: 7, to: $0)! } ?? firstWeekStart
         let allEntries = entriesForRange(role: .work, start: firstWeekStart, end: rangeEnd)
         let allBreaks = entriesForRange(role: .breaks, start: firstWeekStart, end: rangeEnd)
 
@@ -587,9 +664,8 @@ class CalendarManager: ObservableObject {
         } ?? [:]
 
         var weekBlocks: [WeekBlock] = []
-        var weekStart = firstWeekStart
 
-        while weekStart <= currentWeekStart && weekStart < nextMonthStart {
+        for weekStart in weekStarts {
             let weekEnd = cal.date(byAdding: .day, value: 7, to: weekStart)!
             let isCurrent = weekStart == currentWeekStart
 
@@ -598,7 +674,6 @@ class CalendarManager: ObservableObject {
             let breaks = allBreaks.filter { $0.startDate >= weekStart && $0.startDate < weekEnd }
 
             if !isCurrent && entries.isEmpty && breaks.isEmpty {
-                weekStart = weekEnd
                 continue
             }
 
@@ -630,7 +705,6 @@ class CalendarManager: ObservableObject {
             weekBlocks.append(WeekBlock(weekStart: weekStart, weekEnd: weekEnd,
                                         summaries: summaries, isCurrentWeek: isCurrent,
                                         breakDuration: breaks.reduce(0) { $0 + $1.duration }))
-            weekStart = weekEnd
         }
 
         return MonthSummary(monthStart: monthStart, weekBlocks: weekBlocks)

@@ -7,11 +7,10 @@
 //
 //  Sessions are open-ended — like the work timer they start and stop on demand.
 //  Elapsed time is derived from the start date rather than accumulated ticks, so
-//  suspension and sleep cannot skew it.
+//  suspension cannot skew it. Sleeping ends the break (see AppDelegate).
 //
 
 import Foundation
-import AppKit
 import Combine
 
 class BreakManager: ObservableObject {
@@ -23,12 +22,7 @@ class BreakManager: ObservableObject {
     private let audio = BreakAudio()
 
     init() {
-        observeSleepWake()
         restoreState()
-    }
-
-    deinit {
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     // MARK: - Session State
@@ -82,22 +76,5 @@ class BreakManager: ObservableObject {
         isOnBreak = true
         audio.start(from: start)
         print("☾ Resumed break started at \(start)")
-    }
-
-    // MARK: - Sleep / Wake
-
-    /// The audio engine stops rendering while the machine sleeps, which would
-    /// leave every scheduled bell stale — so pause and re-anchor on wake.
-    private func observeSleepWake() {
-        let center = NSWorkspace.shared.notificationCenter
-
-        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.audio.pause()
-        }
-
-        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let start = self.startTime else { return }
-            self.audio.resume(from: start)
-        }
     }
 }

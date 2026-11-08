@@ -28,12 +28,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Initialize backupManager before setupMenuBar so the popover gets the real reference
         backupManager = BackupManager(calendarManager: calendarManager)
+        setupEditMenu()
         setupMenuBar()
         requestCalendarAccess()
         setupGlobalHotkey()
         backupManager?.performDailyBackupIfNeeded()
+        observeSleep()
     }
-    
+
     func applicationWillTerminate(_ notification: Notification) {
         // Save any ongoing session before quitting
         if timeTrackingManager.isTracking {
@@ -43,7 +45,64 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             endBreakAndSave()
         }
     }
-    
+
+    // MARK: - Sleep
+
+    /// Closing the lid ends the session. The interval is recorded at the moment
+    /// of sleep rather than stretched to whenever the lid opens again, and it is
+    /// written synchronously because the process may be frozen immediately after.
+    private func observeSleep() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.endSessionsBeforeSleep()
+        }
+    }
+
+    private func endSessionsBeforeSleep() {
+        if let entry = timeTrackingManager.stopTracking() {
+            calendarManager.saveTimeEntryImmediately(project: entry.project,
+                                                     description: entry.description,
+                                                     start: entry.start,
+                                                     end: entry.end)
+        }
+
+        if let entry = breakManager.stop() {
+            calendarManager.saveBreakEntryImmediately(start: entry.start, end: entry.end)
+        }
+
+        refreshUpdateTimer()
+        updateStatusBarDisplay()
+    }
+
+    // MARK: - Edit Menu
+
+    /// An accessory app has no main menu by default, so ⌘X / ⌘C / ⌘V / ⌘A are
+    /// never dispatched to the field editor. Installing an Edit menu restores
+    /// them; it stays invisible because the app has no menu bar of its own.
+    private func setupEditMenu() {
+        let mainMenu = NSMenu()
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        func add(_ title: String, _ selector: String, _ key: String) {
+            let item = NSMenuItem(title: title, action: Selector(selector), keyEquivalent: key)
+            editMenu.addItem(item)
+        }
+
+        add("Undo",       "undo:",       "z")
+        add("Redo",       "redo:",       "Z")
+        editMenu.addItem(.separator())
+        add("Cut",        "cut:",        "x")
+        add("Copy",       "copy:",       "c")
+        add("Paste",      "paste:",      "v")
+        add("Select All", "selectAll:",  "a")
+
+        NSApp.mainMenu = mainMenu
+    }
+
     // MARK: - Menu Bar Setup
     
     private func setupMenuBar() {
@@ -63,7 +122,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupPopover() {
         popover = NSPopover()
         popover?.behavior = .transient
-        popover?.animates = true
+        // A popover is a utility surface: the fade adds ~150 ms before content is
+        // readable on open and again on close. Show it instantly instead.
+        popover?.animates = false
         updatePopoverContent()
     }
 
@@ -94,6 +155,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = NSHostingController(rootView: contentView)
         controller.sizingOptions = [.preferredContentSize]
         popover?.contentViewController = controller
+
+        // Build the SwiftUI tree now, while nothing is waiting on it. Left lazy,
+        // the first open pays for it: ~140 ms of blank popover before content.
+        _ = controller.view
+        controller.view.layoutSubtreeIfNeeded()
     }
     
     // MARK: - Status Bar Display

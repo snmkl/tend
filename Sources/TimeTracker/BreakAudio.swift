@@ -151,43 +151,6 @@ final class BreakAudio {
         }
     }
 
-    /// Suspends audio without ending the session — used when the machine sleeps.
-    func pause() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard started else { return }
-
-        scheduler?.cancel()
-        scheduler = nil
-        padNode.stop()
-        bellNode.stop()
-        engine.pause()
-    }
-
-    /// Resumes after `pause()`, skipping bells that fell during the gap.
-    func resume(from start: Date) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard started else { return }
-
-        sessionStart = start
-        nextBellIndex = schedule.nextBellIndex(after: Date().timeIntervalSince(start))
-
-        do {
-            try engine.start()
-        } catch {
-            print("❌ Break audio unavailable: \(error)")
-            return
-        }
-
-        if let padBuffer {
-            padNode.scheduleBuffer(padBuffer, at: nil, options: .loops)
-            padNode.play()
-        }
-        bellNode.play()
-        startScheduler()
-    }
-
     /// Fades out and ends the session.
     func stop() {
         lock.lock()
