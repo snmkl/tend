@@ -18,19 +18,22 @@ import Combine
 /// can never leak into revenue figures.
 enum CalendarRole: String {
     case work
+    case personal
     case breaks
 
     var calendarName: String {
         switch self {
-        case .work:   return "Tend"
-        case .breaks: return "Tend Breaks"
+        case .work:     return "Tend"
+        case .personal: return "Tend Personal"
+        case .breaks:   return "Tend Breaks"
         }
     }
 
     var calendarColor: NSColor {
         switch self {
-        case .work:   return NSColor(red: 0.42, green: 0.37, blue: 0.31, alpha: 1.0)   // Muted brown
-        case .breaks: return NSColor(red: 0.35, green: 0.52, blue: 0.47, alpha: 1.0)   // Muted teal
+        case .work:     return NSColor(red: 0.42, green: 0.37, blue: 0.31, alpha: 1.0)   // Muted brown
+        case .personal: return NSColor(red: 0.48, green: 0.40, blue: 0.58, alpha: 1.0)   // Muted violet
+        case .breaks:   return NSColor(red: 0.35, green: 0.52, blue: 0.47, alpha: 1.0)   // Muted teal
         }
     }
 }
@@ -44,10 +47,17 @@ class CalendarManager: ObservableObject {
 
     @Published var todaysTotalTime: TimeInterval = 0
     @Published var todaysBreakTime: TimeInterval = 0
+    /// Personal time has no rate, so it is reported separately from work totals.
+    @Published var todaysPersonalTime: TimeInterval = 0
+    /// Open personal todos from the next week, read from the personal calendar.
+    @Published var personalTodos: [PersonalTodo] = []
     /// Sessions written to defaults because the calendar write failed. Surfaced so a
     /// stuck save can't go unnoticed.
     @Published var pendingEntries: [PendingEntry] = []
     @Published var currentMonthProjects: [ProjectDefinition] = []
+    /// Every project Tend has ever been configured with, newest config first, plus
+    /// names used in entries but no longer configured — the picker shows them all.
+    @Published var knownProjects: [String] = []
     @Published var currentMonthSummary: MonthSummary?
     /// Bumped whenever "today" or the calendar contents are re-read. Views that
     /// cache a build (the month summary carries a week-number snapshot) reload
@@ -116,12 +126,17 @@ class CalendarManager: ObservableObject {
             let totals = self.computeTodayTotals()
             let summary = self.buildMonthSummary(for: Date())
             let projects = self.loadMonthConfigOnQueue(for: Date())?.projects
+            let knownProjects = self.buildKnownProjectsOnQueue()
+            let todos = self.personalTodosOnQueue()
 
             DispatchQueue.main.async {
                 self.todaysTotalTime = totals.work
                 self.todaysBreakTime = totals.breaks
+                self.todaysPersonalTime = totals.personal
+                self.personalTodos = todos
                 self.currentMonthSummary = summary
                 if let projects { self.currentMonthProjects = projects }
+                self.knownProjects = knownProjects
                 self.refreshToken &+= 1
             }
 
@@ -251,6 +266,16 @@ class CalendarManager: ObservableObject {
                   start: start, end: end)
     }
 
+    /// Saves a completed personal session as a time slot. Same event shape as a
+    /// work session so it parses as a `TimeEntry`, but it lives in the personal
+    /// calendar and therefore never reaches billing totals.
+    func savePersonalEntry(project: String, description: String, start: Date, end: Date) {
+        saveEntry(role: .personal,
+                  title: Self.personalTitle(project: project, description: description),
+                  notes: Self.notes(project: project, description: description, start: start, end: end),
+                  start: start, end: end)
+    }
+
     /// Saves a completed break session. Breaks carry no project or description,
     /// and are marked free so they never read as busy time in Calendar.app.
     func saveBreakEntry(start: Date, end: Date) {
@@ -267,6 +292,14 @@ class CalendarManager: ObservableObject {
     func saveTimeEntryImmediately(project: String, description: String, start: Date, end: Date) {
         saveEntryImmediately(role: .work,
                              title: "\(project) - \(description)",
+                             notes: Self.notes(project: project, description: description, start: start, end: end),
+                             start: start, end: end)
+    }
+
+    /// Saves a completed personal session, finishing before the call returns.
+    func savePersonalEntryImmediately(project: String, description: String, start: Date, end: Date) {
+        saveEntryImmediately(role: .personal,
+                             title: Self.personalTitle(project: project, description: description),
                              notes: Self.notes(project: project, description: description, start: start, end: end),
                              start: start, end: end)
     }
@@ -421,11 +454,19 @@ class CalendarManager: ObservableObject {
     /// MUST run on `ekQueue`.
     private func publishTodayTotals() {
         let totals = computeTodayTotals()
+        let todos = personalTodosOnQueue()
         DispatchQueue.main.async {
             self.todaysTotalTime = totals.work
             self.todaysBreakTime = totals.breaks
+            self.todaysPersonalTime = totals.personal
+            self.personalTodos = todos
             self.refreshToken &+= 1
         }
+    }
+
+    /// A personal slot without a note is just the todo title, never "Todo - ".
+    private static func personalTitle(project: String, description: String) -> String {
+        description.isEmpty ? project : "\(project) - \(description)"
     }
 
     private static func notes(project: String, description: String, start: Date, end: Date) -> String {
@@ -442,14 +483,6 @@ class CalendarManager: ObservableObject {
         return "\(Int(duration) / 3600)h \((Int(duration) % 3600) / 60)m \(Int(duration) % 60)s"
     }
 
-    // MARK: - Notifications
-    
-    private func showNoAccessNotification() {
-        let notification = NSUserNotification()
-        notification.title = "Tend"
-        notification.informativeText = "Calendar access required to save time entries"
-        NSUserNotificationCenter.default.deliver(notification)
-    }
     
     // MARK: - Calendar Lookup
 
@@ -574,17 +607,19 @@ class CalendarManager: ObservableObject {
         return eventStore.events(matching: predicate).filter { $0.title != "TEND_CONFIG" }
     }
 
-    /// Today's work and break time. MUST run on `ekQueue`.
-    private func computeTodayTotals() -> (work: TimeInterval, breaks: TimeInterval) {
+    /// Today's work, personal, and break time. MUST run on `ekQueue`.
+    private func computeTodayTotals() -> (work: TimeInterval, personal: TimeInterval, breaks: TimeInterval) {
         let startOfDay = Calendar.current.startOfDay(for: Date())
         let endOfDay = Calendar.current.date(byAdding: .day, value: 1, to: startOfDay)!
 
+        // Personal todos live in the same calendar but are not time — only the
+        // tracked slots may count toward "personal today".
         func total(_ role: CalendarRole) -> TimeInterval {
-            rawEntries(role: role, from: startOfDay, to: endOfDay)
-                .reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) }
+            entriesForRange(role: role, start: startOfDay, end: endOfDay)
+                .reduce(0) { $0 + $1.duration }
         }
 
-        return (total(.work), total(.breaks))
+        return (total(.work), total(.personal), total(.breaks))
     }
 
     /// Refreshes the published today totals without blocking the main thread
@@ -595,20 +630,205 @@ class CalendarManager: ObservableObject {
             DispatchQueue.main.async {
                 self.todaysTotalTime = totals.work
                 self.todaysBreakTime = totals.breaks
+                self.todaysPersonalTime = totals.personal
                 self.refreshToken &+= 1
             }
         }
     }
 
     /// Fetches parsed entries for an arbitrary date range.
+    ///
+    /// The personal calendar holds todos and tracked slots side by side; only the
+    /// slots Tend wrote (they carry `Project:` notes) are time entries. Todos must
+    /// never show up as `00:00–23:59` sessions in the day stats.
     /// MUST run on `ekQueue`.
     private func entriesForRange(role: CalendarRole, start: Date, end: Date) -> [TimeEntry] {
-        rawEntries(role: role, from: start, to: end).map { parseTimeEntry(from: $0) }
+        let events = rawEntries(role: role, from: start, to: end)
+        let slots = role == .personal
+            ? events.filter { ($0.notes ?? "").contains("Project:") }
+            : events
+        return slots.map { parseTimeEntry(from: $0) }
     }
 
     /// Fetches parsed time entries between `start` and `end`. Callable from any context.
     func entries(role: CalendarRole = .work, from start: Date, to end: Date) async -> [TimeEntry] {
         await onEKQueue { self.entriesForRange(role: role, start: start, end: end) }
+    }
+
+    // MARK: - Personal Todos
+    //
+    // The list is a plain JSON file in Application Support, so it never shows up
+    // in Calendar.app and editing it costs no calendar writes. Tracked personal
+    // sessions are still written as real time-slot events — that part belongs in
+    // the calendar. One-time migration imports the old per-event todos and the
+    // old `TEND_TODOS` JSON event, then removes both from the calendar.
+
+    private static let todoMarker = "TEND_TODOS"
+
+    private static let todoStoreURL: URL = {
+        let dir = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Tend", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("todos.json")
+    }()
+
+    /// MUST run on `ekQueue`.
+    private func personalTodosOnQueue() -> [PersonalTodo] {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        guard let end = cal.date(byAdding: .day, value: 7, to: start) else { return [] }
+        return personalTodosOnQueue(from: start, to: end)
+    }
+
+    /// Upcoming slots plus every unscheduled todo. MUST run on `ekQueue`.
+    private func personalTodosOnQueue(from start: Date, to end: Date) -> [PersonalTodo] {
+        loadTodoList().todos
+            .compactMap { self.todo(from: $0) }
+            .filter { todo in
+                guard let slotStart = todo.startDate, let slotEnd = todo.endDate else { return true }
+                return slotEnd > start && slotStart < end
+            }
+            .sorted { a, b in
+                switch (a.startDate, b.startDate) {
+                case let (l?, r?): return l < r
+                case (nil, _?):    return false
+                case (_?, nil):    return true
+                case (nil, nil):   return a.title < b.title
+                }
+            }
+    }
+
+    /// MUST run on `ekQueue`.
+    private func todo(from item: PersonalTodoList.Item) -> PersonalTodo? {
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        return PersonalTodo(id: item.id, title: title,
+                            startDate: item.slotStart, endDate: item.slotEnd)
+    }
+
+    /// MUST run on `ekQueue`.
+    private func loadTodoList() -> PersonalTodoList {
+        guard let data = try? Data(contentsOf: Self.todoStoreURL),
+              let list = try? JSONDecoder().decode(PersonalTodoList.self, from: data) else {
+            return PersonalTodoList()
+        }
+        return list
+    }
+
+    /// MUST run on `ekQueue`.
+    @discardableResult
+    private func writeTodoList(_ list: PersonalTodoList) -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
+        do {
+            try data.write(to: Self.todoStoreURL, options: .atomic)
+            return true
+        } catch {
+            print("❌ Failed to save todos: \(error)")
+            return false
+        }
+    }
+
+    /// The editor's working set: the whole list, no date window.
+    func editablePersonalTodos() async -> [PersonalTodo] {
+        await onEKQueue {
+            self.migrateTodosIfNeededOnQueue()
+            return self.loadTodoList().todos.compactMap { self.todo(from: $0) }
+        }
+    }
+
+    /// Creates (`id == nil`) or updates a todo.
+    func savePersonalTodo(id: String?, title: String, start: Date?, end: Date?) async -> Bool {
+        await onEKQueue {
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return false }
+
+            self.migrateTodosIfNeededOnQueue()
+            var list = self.loadTodoList()
+            if let id, let idx = list.todos.firstIndex(where: { $0.id == id }) {
+                list.todos[idx].title = title
+                list.todos[idx].slotStart = start
+                list.todos[idx].slotEnd = end
+            } else {
+                list.todos.append(PersonalTodoList.Item(id: UUID().uuidString, title: title,
+                                                        slotStart: start, slotEnd: end))
+            }
+            return self.writeTodoList(list)
+        }
+    }
+
+    /// Removes a todo from the list.
+    func deletePersonalTodo(id: String) async -> Bool {
+        await onEKQueue {
+            self.migrateTodosIfNeededOnQueue()
+            var list = self.loadTodoList()
+            let before = list.todos.count
+            list.todos.removeAll { $0.id == id }
+            guard list.todos.count != before else { return false }
+            return self.writeTodoList(list)
+        }
+    }
+
+    /// MUST run on `ekQueue`.
+    private func decodeTodoList(from event: EKEvent) -> PersonalTodoList? {
+        guard let notes = event.notes, let data = notes.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PersonalTodoList.self, from: data)
+    }
+
+    /// One-time move out of the calendar. Imports the old `TEND_TODOS` JSON event
+    /// or the older per-event todos, writes the file, then deletes what it
+    /// imported so nothing is left behind in Calendar.app.
+    /// MUST run on `ekQueue`.
+    private func migrateTodosIfNeededOnQueue() {
+        guard !FileManager.default.fileExists(atPath: Self.todoStoreURL.path),
+              hasAccess,
+              let calendar = getOrCreateCalendar(role: .personal) else { return }
+
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let start = cal.date(byAdding: .month, value: -6, to: today)!
+        let end = cal.date(byAdding: .month, value: 6, to: today)!
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+        let events = eventStore.events(matching: predicate)
+
+        var list = PersonalTodoList()
+        var obsolete: [EKEvent] = []
+
+        // A list already stored as the monthly TEND_TODOS JSON event
+        if let marker = events.first(where: { $0.title == Self.todoMarker }),
+           let stored = decodeTodoList(from: marker) {
+            list = stored
+            obsolete.append(marker)
+        }
+
+        // Older per-event todos: anything in the personal calendar that Tend did
+        // not write as a tracked slot (`Project:` notes).
+        for event in events where event.title != Self.todoMarker {
+            guard !(event.notes ?? "").contains("Project:"),
+                  let title = event.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { continue }
+            if !list.todos.contains(where: { $0.title == title }) {
+                list.todos.append(PersonalTodoList.Item(id: UUID().uuidString, title: title,
+                                                        slotStart: event.isAllDay ? nil : event.startDate,
+                                                        slotEnd: event.isAllDay ? nil : event.endDate))
+            }
+            obsolete.append(event)
+        }
+
+        guard !obsolete.isEmpty, writeTodoList(list) else { return }
+        for event in obsolete {
+            try? eventStore.remove(event, span: .thisEvent)
+        }
+        print("✓ Imported \(list.todos.count) personal todos, removed \(obsolete.count) calendar events")
+    }
+
+    /// Reloads `personalTodos` off the main thread.
+    func refreshPersonalTodos() {
+        ekQueue.async { [weak self] in
+            guard let self else { return }
+            self.migrateTodosIfNeededOnQueue()
+            let todos = self.personalTodosOnQueue()
+            DispatchQueue.main.async { self.personalTodos = todos }
+        }
     }
 
     // MARK: - Month Summary
@@ -694,7 +914,6 @@ class CalendarManager: ObservableObject {
                 .map { ProjectSummary(projectName: $0.key,
                                       totalDuration: $0.value.actual,
                                       totalRoundedDuration: $0.value.rounded,
-                                      entryCount: $0.value.count,
                                       entries: $0.value.entries.sorted { $0.startDate < $1.startDate }) }
                 .sorted { $0.totalRoundedDuration > $1.totalRoundedDuration }
 
@@ -702,7 +921,7 @@ class CalendarManager: ObservableObject {
                 var s = s; s.hourlyRate = rateMap[s.projectName] ?? nil; return s
             }
 
-            weekBlocks.append(WeekBlock(weekStart: weekStart, weekEnd: weekEnd,
+            weekBlocks.append(WeekBlock(weekStart: weekStart,
                                         summaries: summaries, isCurrentWeek: isCurrent,
                                         breakDuration: breaks.reduce(0) { $0 + $1.duration }))
         }
@@ -751,11 +970,58 @@ class CalendarManager: ObservableObject {
     private func decodeMostRecentConfig(from events: [EKEvent], before monthStart: Date) -> MonthConfig? {
         let cutoff = Calendar.current.date(byAdding: .day, value: 1, to: monthStart)!
 
-        guard let mostRecent = events.first(where: { $0.startDate < cutoff }),
-              let notes = mostRecent.notes,
-              let data = notes.data(using: .utf8) else { return nil }
+        guard let mostRecent = events.first(where: { $0.startDate < cutoff }) else { return nil }
+        return decodeConfig(from: mostRecent)
+    }
 
+    /// MUST run on `ekQueue`.
+    private func decodeConfig(from event: EKEvent) -> MonthConfig? {
+        guard let notes = event.notes, let data = notes.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(MonthConfig.self, from: data)
+    }
+
+    /// The chooser's project list: the newest config's active projects, plus any
+    /// project tracked *since that config was last saved*. Older configs are not
+    /// merged in — removing or deactivating a project in settings must make it
+    /// disappear instead of being resurrected by history.
+    /// MUST run on `ekQueue`.
+    private func buildKnownProjectsOnQueue() -> [String] {
+        let cal = Calendar.current
+        let now = Date()
+        let thisMonth = configEventDate(for: now)
+
+        var names: [String] = []
+        var seen = Set<String>()
+        func add(_ raw: String) {
+            let name = raw.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, name != "Uncategorized", seen.insert(name).inserted else { return }
+            names.append(name)
+        }
+
+        let horizon = cal.date(byAdding: .month, value: -12, to: thisMonth)!
+        let cutoff = cal.date(byAdding: .day, value: 1, to: thisMonth)!
+        let configs = configEvents(from: horizon, to: cutoff)
+
+        if let newest = configs.first(where: { $0.startDate < cutoff }),
+           let config = decodeConfig(from: newest) {
+            config.projects.filter { $0.isActive }.forEach { add($0.name) }
+
+            // Ad-hoc projects started outside settings still deserve a button,
+            // but only while they are newer than the last config save.
+            if let modified = newest.lastModifiedDate {
+                for entry in entriesForRange(role: .work, start: modified, end: now) {
+                    add(entry.project)
+                }
+            }
+        } else {
+            // No config at all: fall back to what has actually been tracked
+            let entriesStart = cal.date(byAdding: .day, value: -90, to: cal.startOfDay(for: now))!
+            for entry in entriesForRange(role: .work, start: entriesStart, end: now) {
+                add(entry.project)
+            }
+        }
+
+        return names
     }
 
     /// Saves a MonthConfig as a TEND_CONFIG event on the 1st of `date`'s month.
@@ -869,12 +1135,16 @@ class CalendarManager: ObservableObject {
         }
     }
 
-    /// Loads the current month's project definitions and publishes them without blocking the main thread.
+    /// Publishes the current month's project definitions and the full project list
+    /// without blocking the main thread.
     func refreshCurrentMonthProjects() {
         ekQueue.async { [weak self] in
             guard let self, self.hasAccess else { return }
-            if let config = self.loadMonthConfigOnQueue(for: Date()) {
-                DispatchQueue.main.async { self.currentMonthProjects = config.projects }
+            let config = self.loadMonthConfigOnQueue(for: Date())
+            let known = self.buildKnownProjectsOnQueue()
+            DispatchQueue.main.async {
+                if let config { self.currentMonthProjects = config.projects }
+                self.knownProjects = known
             }
         }
     }

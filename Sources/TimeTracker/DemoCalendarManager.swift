@@ -24,15 +24,42 @@ class DemoCalendarManager: CalendarManager {
     // MARK: - Published state
 
     override func refreshTodaysTotal() {
-        // 3h 45m of work and a 25m break shown for today
+        // 3h 45m of work, 50m personal, and a 25m break shown for today
         DispatchQueue.main.async {
             self.todaysTotalTime = (3 * 60 + 45) * 60
+            self.todaysPersonalTime = 50 * 60
             self.todaysBreakTime = 25 * 60
         }
     }
 
+    private var demoTodoStore: [PersonalTodo] = DemoCalendarManager.demoTodos
+
+    override func refreshPersonalTodos() {
+        DispatchQueue.main.async { self.personalTodos = self.demoTodoStore }
+    }
+
+    override func editablePersonalTodos() async -> [PersonalTodo] { demoTodoStore }
+
+    override func savePersonalTodo(id: String?, title: String, start: Date?, end: Date?) async -> Bool {
+        if let id, let idx = demoTodoStore.firstIndex(where: { $0.id == id }) {
+            demoTodoStore[idx] = PersonalTodo(id: id, title: title, startDate: start, endDate: end)
+        } else {
+            demoTodoStore.append(PersonalTodo(id: UUID().uuidString, title: title,
+                                              startDate: start, endDate: end))
+        }
+        return true
+    }
+
+    override func deletePersonalTodo(id: String) async -> Bool {
+        demoTodoStore.removeAll { $0.id == id }
+        return true
+    }
+
     override func refreshCurrentMonthProjects() {
-        DispatchQueue.main.async { self.currentMonthProjects = Self.demoProjects }
+        DispatchQueue.main.async {
+            self.currentMonthProjects = Self.demoProjects
+            self.knownProjects = Self.demoProjects.map { $0.name }
+        }
     }
 
     override func prefetchMonthSummary() {
@@ -44,6 +71,41 @@ class DemoCalendarManager: CalendarManager {
 
     // MARK: - Data
 
+    /// Synthesised sessions for the day page: three work blocks, one personal
+    /// slot, one break.
+    override func entries(role: CalendarRole, from start: Date, to end: Date) async -> [TimeEntry] {
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: Date())
+        func at(_ hours: Int, _ minutes: Int) -> Date {
+            cal.date(byAdding: .minute, value: hours * 60 + minutes, to: day)!
+        }
+
+        let entries: [TimeEntry]
+        switch role {
+        case .work:
+            entries = [
+                TimeEntry(project: "Acme Corp", description: "wireframes",
+                          startDate: at(9, 12), endDate: at(10, 40)),
+                TimeEntry(project: "Blue Studio", description: "logo pass",
+                          startDate: at(11, 5), endDate: at(12, 15)),
+                TimeEntry(project: "Acme Corp", description: "review call",
+                          startDate: at(14, 0), endDate: at(15, 2)),
+            ]
+        case .personal:
+            entries = [
+                TimeEntry(project: "Read Schechtman, chapter 2", description: "",
+                          startDate: at(19, 0), endDate: at(19, 50)),
+            ]
+        case .breaks:
+            entries = [
+                TimeEntry(project: "Break", description: "Break",
+                          startDate: at(12, 30), endDate: at(12, 55)),
+            ]
+        }
+
+        return entries.filter { $0.startDate >= start && $0.startDate < end }
+    }
+
     override func getMonthSummary(for date: Date? = nil) async -> MonthSummary {
         Self.buildMonthSummary(for: date ?? Date())
     }
@@ -51,6 +113,19 @@ class DemoCalendarManager: CalendarManager {
     override func getYearSummary(for year: Int) async -> [MonthRevenueSummary] {
         Self.buildYearSummary(for: year)
     }
+
+    /// Synthetic personal todos: two scheduled slots and one unscheduled item.
+    static let demoTodos: [PersonalTodo] = {
+        let cal = Calendar.current
+        let base = cal.date(bySettingHour: 19, minute: 0, second: 0, of: Date()) ?? Date()
+        return [
+            PersonalTodo(id: "demo-1", title: "Read Schechtman, chapter 2",
+                         startDate: base, endDate: base.addingTimeInterval(3600)),
+            PersonalTodo(id: "demo-2", title: "Gym",
+                         startDate: base.addingTimeInterval(7200), endDate: base.addingTimeInterval(10800)),
+            PersonalTodo(id: "demo-3", title: "Plan the week", startDate: nil, endDate: nil),
+        ]
+    }()
 
     // MARK: - Write ops (no-op)
 
@@ -121,7 +196,6 @@ class DemoCalendarManager: CalendarManager {
 
             weekBlocks.append(WeekBlock(
                 weekStart: weekStart,
-                weekEnd: weekEnd,
                 summaries: summaries,
                 isCurrentWeek: isCurrent,
                 breakDuration: isCurrent ? 25 * 60 : Self.pastWeekBreakMinutes[weekIndex % Self.pastWeekBreakMinutes.count] * 60
@@ -168,7 +242,6 @@ class DemoCalendarManager: CalendarManager {
                 projectName: project,
                 totalDuration: entries.reduce(0.0) { $0 + $1.duration },
                 totalRoundedDuration: entries.reduce(0.0) { $0 + $1.roundedDuration },
-                entryCount: entries.count,
                 hourlyRate: rateMap[project],
                 entries: entries.sorted { $0.startDate < $1.startDate }
             )
@@ -195,7 +268,6 @@ class DemoCalendarManager: CalendarManager {
                 projectName: name,
                 totalDuration: rounded * 0.93,
                 totalRoundedDuration: rounded,
-                entryCount: max(1, Int(hours / 2.5)),
                 hourlyRate: rateMap[name]
             )
         }
@@ -249,21 +321,4 @@ class DemoCalendarManager: CalendarManager {
             )
         }
     }
-}
-
-// MARK: - Demo Project History Manager
-
-/// Returns pre-populated demo suggestions without touching UserDefaults.
-class DemoProjectHistoryManager: ProjectHistoryManager {
-    private let demoProjects = ["Acme Corp", "Blue Studio", "Freelance Web"]
-
-    override func getSuggestions(matching query: String) -> [String] {
-        let q = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return demoProjects }
-        let prefix = demoProjects.filter { $0.lowercased().hasPrefix(q) }
-        let substr = demoProjects.filter { !$0.lowercased().hasPrefix(q) && $0.lowercased().contains(q) }
-        return prefix + substr
-    }
-
-    override func recordProject(_ name: String) {}
 }

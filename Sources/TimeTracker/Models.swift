@@ -69,22 +69,14 @@ struct TimeEntry {
         return TimeInterval(roundedSeconds)
     }
 
-    var formattedDuration: String {
-        duration.formattedHourMinuteSeconds()
-    }
 }
 
 struct ProjectSummary {
     let projectName: String
     let totalDuration: TimeInterval
     let totalRoundedDuration: TimeInterval
-    let entryCount: Int
     var hourlyRate: Double? = nil
     var entries: [TimeEntry] = []
-
-    var formattedDuration: String {
-        totalDuration.formattedHourMinutes()
-    }
 
     var formattedRoundedDuration: String {
         totalRoundedDuration.formattedHourMinutes()
@@ -98,7 +90,6 @@ struct ProjectSummary {
 
 struct WeekBlock {
     let weekStart: Date
-    let weekEnd: Date   // exclusive (start of next week)
     let summaries: [ProjectSummary]
     let isCurrentWeek: Bool
     /// Unbilled break time recorded that week.
@@ -123,20 +114,6 @@ struct WeekBlock {
         Calendar.current.component(.weekOfYear, from: weekStart)
     }
 
-    /// Compact date range, e.g. "Feb 3–9" or "Jan 27–Feb 2"
-    var formattedDateRange: String {
-        let cal = Calendar.current
-        let endInclusive = cal.date(byAdding: .day, value: -1, to: weekEnd)!
-        let fmt = DateFormatter()
-        fmt.dateFormat = "MMM d"
-        let startStr = fmt.string(from: weekStart)
-        if cal.component(.month, from: weekStart) == cal.component(.month, from: endInclusive) {
-            fmt.dateFormat = "d"
-            return "\(startStr)–\(fmt.string(from: endInclusive))"
-        } else {
-            return "\(startStr)–\(fmt.string(from: endInclusive))"
-        }
-    }
 }
 
 struct MonthSummary {
@@ -145,7 +122,6 @@ struct MonthSummary {
 
     var totalDuration: TimeInterval     { weekBlocks.reduce(0) { $0 + $1.totalDuration } }
     var totalRoundedDuration: TimeInterval { weekBlocks.reduce(0) { $0 + $1.totalRoundedDuration } }
-    var totalBreakDuration: TimeInterval { weekBlocks.reduce(0) { $0 + $1.breakDuration } }
     var hasBreaks: Bool { weekBlocks.contains { $0.hasBreaks } }
 
     var totalBilledAmount: Double? {
@@ -156,7 +132,6 @@ struct MonthSummary {
     var formattedTotalRounded: String { totalRoundedDuration.formattedHourMinutes() }
 
     var currentWeek: WeekBlock? { weekBlocks.first(where: { $0.isCurrentWeek }) }
-    var pastWeeks: [WeekBlock]  { weekBlocks.filter { !$0.isCurrentWeek } }
 
     var formattedMonth: String {
         let fmt = DateFormatter()
@@ -220,91 +195,50 @@ struct PendingEntry: Codable {
     var calendarRole: CalendarRole { CalendarRole(rawValue: role) ?? .work }
 }
 
-// MARK: - Project History Models
+// MARK: - Session Mode & Personal Todos
 
-struct ProjectHistoryItem {
-    let name: String
-    var lastUsed: Date
-    var useCount: Int
+/// Which side of Tend a session belongs to. Work sessions feed billing; personal
+/// sessions are tracked as time slots with no rate attached.
+enum SessionMode: String, Codable {
+    case work
+    case personal
 
-    mutating func recordUse() {
-        lastUsed = Date()
-        useCount += 1
-    }
+    var label: String { self == .work ? "WORK" : "PERSONAL" }
+}
 
-    func score() -> Double {
-        let recencyWeight: Double = 100000
-        return lastUsed.timeIntervalSinceNow * recencyWeight + Double(useCount) * 10
+/// A personal todo is an ordinary event in the personal calendar. A timed event
+/// is also its planned slot; an all-day event is unscheduled.
+struct PersonalTodo: Identifiable {
+    let id: String
+    let title: String
+    let startDate: Date?
+    let endDate: Date?
+
+    var slotLabel: String? {
+        guard let start = startDate, let end = endDate else { return nil }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return "\(fmt.string(from: start))–\(fmt.string(from: end))"
     }
 }
 
-class ProjectHistoryManager: ObservableObject {
-    private let defaults = UserDefaults.standard
-    private let historyKey = "Tend.projectHistory"
-    private var history: [String: ProjectHistoryItem] = [:]
-    private let maxProjects = 20
-
-    init() {
-        loadHistory()
+/// The todo list, persisted as one JSON event per month — the same shape as the
+/// project config, instead of one calendar event per todo.
+struct PersonalTodoList: Codable {
+    struct Item: Codable {
+        var id: String
+        var title: String
+        var slotStart: Date?
+        var slotEnd: Date?
     }
 
-    func recordProject(_ name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    var version: Int = 1
+    var todos: [Item] = []
+}
 
-        if var existing = history[trimmed] {
-            existing.recordUse()
-            history[trimmed] = existing
-        } else {
-            history[trimmed] = ProjectHistoryItem(name: trimmed, lastUsed: Date(), useCount: 1)
-        }
-
-        if history.count > maxProjects {
-            let sorted = history.values.sorted { $0.score() > $1.score() }
-            history = Dictionary(uniqueKeysWithValues: sorted.prefix(maxProjects).map { ($0.name, $0) })
-        }
-
-        saveHistory()
-    }
-
-    func getSuggestions(matching query: String) -> [String] {
-        let lowercaseQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let items = history.values.sorted { $0.score() > $1.score() }
-
-        guard !lowercaseQuery.isEmpty else {
-            return items.map { $0.name }
-        }
-
-        let prefixMatches = items.filter { $0.name.lowercased().hasPrefix(lowercaseQuery) }
-        let substringMatches = items.filter {
-            !$0.name.lowercased().hasPrefix(lowercaseQuery) &&
-            $0.name.lowercased().contains(lowercaseQuery)
-        }
-
-        return (prefixMatches + substringMatches).map { $0.name }
-    }
-
-    private func saveHistory() {
-        let items = history.values.map { item -> [String: Any] in
-            ["name": item.name, "lastUsed": item.lastUsed, "useCount": item.useCount]
-        }
-        defaults.set(items, forKey: historyKey)
-    }
-
-    private func loadHistory() {
-        guard let items = defaults.array(forKey: historyKey) as? [[String: Any]] else {
-            history = [:]
-            return
-        }
-
-        history = [:]
-        for item in items {
-            if let name = item["name"] as? String,
-               let lastUsed = item["lastUsed"] as? Date,
-               let useCount = item["useCount"] as? Int {
-                history[name] = ProjectHistoryItem(name: name, lastUsed: lastUsed, useCount: useCount)
-            }
-        }
-    }
+/// A personal session that just ended. The popover asks whether its todo is done
+/// so it can be removed from the calendar.
+struct TodoCompletion {
+    let id: String
+    let title: String
 }

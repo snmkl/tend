@@ -22,7 +22,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let timeTrackingManager = TimeTrackingManager()
     let breakManager = BreakManager()
     let calendarManager: CalendarManager = AppDelegate.isDemo ? DemoCalendarManager() : CalendarManager()
-    let projectHistory: ProjectHistoryManager = AppDelegate.isDemo ? DemoProjectHistoryManager() : ProjectHistoryManager()
     private var backupManager: BackupManager?
     private var statusPublisher: StatusPublisher?
 
@@ -42,12 +41,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // Save any ongoing session before quitting
-        if timeTrackingManager.isTracking {
-            stopTrackingAndSave()
+        // The process is about to freeze: writes must finish synchronously or
+        // the session is lost with it.
+        if let entry = timeTrackingManager.stopTracking() {
+            saveImmediately(entry)
         }
-        if breakManager.isOnBreak {
-            endBreakAndSave()
+        if let entry = breakManager.stop() {
+            calendarManager.saveBreakEntryImmediately(start: entry.start, end: entry.end)
         }
         statusPublisher?.publish()
     }
@@ -67,15 +67,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func endSessionsBeforeSleep() {
         if let entry = timeTrackingManager.stopTracking() {
-            calendarManager.saveTimeEntryImmediately(project: entry.project,
-                                                     description: entry.description,
-                                                     start: entry.start,
-                                                     end: entry.end)
+            saveImmediately(entry)
         }
 
         if let entry = breakManager.stop() {
             calendarManager.saveBreakEntryImmediately(start: entry.start, end: entry.end)
         }
+
+        // No one is there to answer the "finished?" prompt after sleep
+        timeTrackingManager.justFinishedTodo = nil
 
         refreshUpdateTimer()
         updateStatusBarDisplay()
@@ -140,11 +140,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let contentView = PopoverContentView(
             timeTrackingManager: timeTrackingManager,
             calendarManager: calendarManager,
-            projectHistory: projectHistory,
             breakManager: breakManager,
             backupManager: backupManager,
-            onStartTracking: { [weak self] project, description in
-                self?.startTracking(project: project, description: description)
+            onStartTracking: { [weak self] project, description, mode, todoID in
+                self?.startTracking(project: project, description: description, mode: mode, todoID: todoID)
             },
             onStopTracking: { [weak self] in
                 self?.stopTrackingAndSave()
@@ -230,6 +229,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             self.calendarManager.refreshTodaysTotal()
             self.calendarManager.refreshCurrentMonthProjects()
+            self.calendarManager.refreshPersonalTodos()
         }
     }
 
@@ -239,13 +239,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startTracking(project: String, description: String) {
-        // Work and breaks are mutually exclusive
+    private func startTracking(project: String, description: String, mode: SessionMode, todoID: String?) {
+        // Work, personal, and breaks are mutually exclusive
         if breakManager.isOnBreak {
             endBreakAndSave()
         }
 
-        timeTrackingManager.startTracking(project: project, description: description)
+        timeTrackingManager.startTracking(project: project, description: description, mode: mode, todoID: todoID)
         popover?.performClose(nil)
         refreshUpdateTimer()
         updateStatusBarDisplay()
@@ -258,7 +258,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusBarDisplay()
 
         // Save to calendar on a background thread; it refreshes todaysTotalTime when done
-        calendarManager.saveTimeEntry(project: entry.project, description: entry.description, start: entry.start, end: entry.end)
+        save(entry)
+    }
+
+    /// A personal session becomes a time slot in the personal calendar; a work
+    /// session keeps feeding the billed totals.
+    private func save(_ entry: (project: String, description: String, start: Date, end: Date, mode: SessionMode, todoID: String?)) {
+        switch entry.mode {
+        case .work:
+            calendarManager.saveTimeEntry(project: entry.project, description: entry.description,
+                                          start: entry.start, end: entry.end)
+        case .personal:
+            calendarManager.savePersonalEntry(project: entry.project, description: entry.description,
+                                              start: entry.start, end: entry.end)
+        }
+    }
+
+    /// Synchronous variant for the moment before sleep.
+    private func saveImmediately(_ entry: (project: String, description: String, start: Date, end: Date, mode: SessionMode, todoID: String?)) {
+        switch entry.mode {
+        case .work:
+            calendarManager.saveTimeEntryImmediately(project: entry.project, description: entry.description,
+                                                     start: entry.start, end: entry.end)
+        case .personal:
+            calendarManager.savePersonalEntryImmediately(project: entry.project, description: entry.description,
+                                                         start: entry.start, end: entry.end)
+        }
     }
 
     // MARK: - Breaks

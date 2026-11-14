@@ -82,6 +82,7 @@ struct ProjectManagerView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundColor(.primary)
+                    .keyboardShortcut("n", modifiers: .command)
 
                     Button(action: performBackup) {
                         HStack(spacing: 4) {
@@ -102,6 +103,7 @@ struct ProjectManagerView: View {
                     .buttonStyle(.plain)
                     .foregroundColor(.secondary)
                     .font(.caption)
+                    .keyboardShortcut(.cancelAction)
 
                     Button(action: save) {
                         Text(isSaving ? "Saving…" : "Save")
@@ -110,6 +112,7 @@ struct ProjectManagerView: View {
                     .tint(.primary)
                     .controlSize(.small)
                     .disabled(isSaving)
+                    .keyboardShortcut(.return, modifiers: .command)
                 }
             }
             .padding(.horizontal, 16)

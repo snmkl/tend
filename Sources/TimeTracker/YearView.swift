@@ -11,6 +11,7 @@ struct YearView: View {
     @ObservedObject var calendarManager: CalendarManager
     @State private var months: [MonthRevenueSummary] = []
     @State private var viewingYear: Int = Calendar.current.component(.year, from: Date())
+    @StateObject private var keys = KeyMonitor()
 
     private var currentYear:  Int { Calendar.current.component(.year,  from: Date()) }
     private var currentMonth: Int { Calendar.current.component(.month, from: Date()) }
@@ -37,7 +38,18 @@ struct YearView: View {
             Spacer().frame(height: 10)
             statsRow
         }
-        .onAppear { load() }
+        .onAppear {
+            load()
+            keys.onKey = { event in
+                switch event.keyCode {
+                case 123: previousYear(); return true
+                case 124: nextYear(); return true
+                default:  return false
+                }
+            }
+            keys.start()
+        }
+        .onDisappear { keys.stop() }
     }
 
     // MARK: - Year header

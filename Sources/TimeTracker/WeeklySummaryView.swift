@@ -15,6 +15,7 @@ struct WeeklySummaryView: View {
     /// boundary instead of freezing on the month it happened to be created in.
     /// A concrete date means the user navigated back to a past month.
     @State private var viewingMonth: Date?
+    @StateObject private var keys = KeyMonitor()
 
     private var isViewingCurrentMonth: Bool {
         guard let viewingMonth else { return true }
@@ -50,6 +51,31 @@ struct WeeklySummaryView: View {
             load()
         }
         .onChange(of: calendarManager.refreshToken) { _ in load() }
+        .onAppear {
+            keys.onKey = handleKey
+            keys.start()
+        }
+        .onDisappear { keys.stop() }
+    }
+
+    /// ←/→ walk months; a number toggles that project in the current week.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case 123: previousMonth(); return true          // ←
+        case 124:                                       // →
+            guard !isViewingCurrentMonth else { return false }
+            nextMonth()
+            return true
+        default: break
+        }
+
+        guard let idx = KeyMonitor.digit(event),
+              let week = summary?.currentWeek,
+              idx < week.summaries.count else { return false }
+
+        let project = week.summaries[idx]
+        toggleProject("\(week.weekStart.timeIntervalSince1970)-\(project.projectName)")
+        return true
     }
 
     // MARK: - Month header

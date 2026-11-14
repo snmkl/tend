@@ -11,7 +11,7 @@ import AppKit
 extension Color {
     // Text
     static let bText      = Color.white
-    static let bTextDim   = Color(white: 0.72)
+    static let bTextDim   = Color(white: 0.80)
 
     // Accent (live tracking only)
     static let bRed       = Color(red: 1.0, green: 0.22, blue: 0.22)
@@ -20,7 +20,7 @@ extension Color {
     static let bCalm      = Color(red: 0.55, green: 0.78, blue: 0.68)
 
     // UI chrome
-    static let bBorder    = Color(white: 0.36)
+    static let bBorder    = Color(white: 0.44)
     static let bInputBg   = Color(white: 0.14)
 
     // Background gradient stops  #3A4A43 → #3A494A → #3A414A
@@ -79,69 +79,45 @@ struct GrainOverlay: View {
 
 // MARK: - Popover root
 
-enum ContentTab { case month, year }
+/// What the popover shows when no session is running. Opening the popover always
+/// lands here, so work vs. personal is an explicit first choice.
+enum EntryMode { case choose, work, personal }
 
 struct PopoverContentView: View {
     @ObservedObject var timeTrackingManager: TimeTrackingManager
     @ObservedObject var calendarManager: CalendarManager
-    @ObservedObject var projectHistory: ProjectHistoryManager
     @ObservedObject var breakManager: BreakManager
     let backupManager: BackupManager?
 
-    let onStartTracking: (String, String) -> Void
+    let onStartTracking: (String, String, SessionMode, String?) -> Void
     let onStopTracking: () -> Void
     let onStartBreak: () -> Void
     let onEndBreak: () -> Void
     let onQuit: () -> Void
 
     @State private var showProjectManager = false
-    @State private var activeTab: ContentTab = .month
+    @State private var showStats = false
+    @State private var entryMode: EntryMode = .choose
+    /// Set while a subview is taking raw keystrokes, so number/Esc shortcuts back off.
+    @State private var capturingKeys = false
+    @StateObject private var keys = KeyMonitor()
 
-    var body: some View {
+    private var homeContent: some View {
         VStack(spacing: 0) {
-            TodayStatsView(
-                calendarManager: calendarManager,
-                timeTrackingManager: timeTrackingManager
-            )
+            DaySummaryView(calendarManager: calendarManager)
 
-            divider.padding(.vertical, 10)
-
-            // Tab switcher
-            HStack(spacing: 0) {
-                Button(action: { activeTab = .month }) {
-                    Text(activeTab == .month ? "[MONTH]" : " MONTH ")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(activeTab == .month ? .bText : .bTextDim)
-                }
-                .buttonStyle(.plain)
-
-                Text("/")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.bBorder)
-
-                Button(action: { activeTab = .year }) {
-                    Text(activeTab == .year ? "[YEAR]" : " YEAR ")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(activeTab == .year ? .bText : .bTextDim)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-            }
-            .padding(.bottom, 8)
-
-            if activeTab == .month {
-                WeeklySummaryView(calendarManager: calendarManager)
-            } else {
-                YearView(calendarManager: calendarManager)
-            }
-
-            divider.padding(.vertical, 10)
+            divider.padding(.vertical, 8)
 
             if breakManager.isOnBreak {
                 BreakStatusView(
                     breakManager: breakManager,
                     onEndBreak: onEndBreak
+                )
+            } else if let done = timeTrackingManager.justFinishedTodo {
+                TodoCompletionView(
+                    todo: done,
+                    onRemove: { removeFinishedTodo(done) },
+                    onKeep: { timeTrackingManager.justFinishedTodo = nil }
                 )
             } else if timeTrackingManager.isTracking {
                 TrackingStatusView(
@@ -149,27 +125,39 @@ struct PopoverContentView: View {
                     onStopTracking: onStopTracking
                 )
             } else {
-                ProjectInputView(
-                    calendarManager: calendarManager,
-                    projectHistory: projectHistory,
-                    onStartTracking: onStartTracking
-                )
+                switch entryMode {
+                case .choose:
+                    ModeChoiceView(
+                        onChoose: { mode in
+                            entryMode = mode
+                            if mode == .personal { calendarManager.refreshPersonalTodos() }
+                        },
+                        onStats: { showStats = true },
+                        onBreak: onStartBreak
+                    )
+                case .work:
+                    ProjectInputView(
+                        calendarManager: calendarManager,
+                        onStartTracking: { project, description in
+                            onStartTracking(project, description, .work, nil)
+                        },
+                        onBack: { entryMode = .choose }
+                    )
+                case .personal:
+                    PersonalTodoView(
+                        calendarManager: calendarManager,
+                        capturingKeys: $capturingKeys,
+                        onStartTracking: { todo, description, todoID in
+                            onStartTracking(todo, description, .personal, todoID)
+                        },
+                        onBack: { entryMode = .choose }
+                    )
+                }
             }
 
             HStack {
-                if !breakManager.isOnBreak {
-                    Button(action: onStartBreak) {
-                        Text("[break]")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.bTextDim)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Start a break  ⌘⌥B")
-                    .keyboardShortcut("b", modifiers: .command)
-                }
-
                 Button(action: { showProjectManager = true }) {
-                    Text("[settings]")
+                    Text("settings")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(.bTextDim)
                 }
@@ -194,25 +182,102 @@ struct PopoverContentView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut("q", modifiers: .command)
             }
-            .padding(.top, 10)
+            .padding(.top, 8)
         }
         .padding(18)
         .frame(width: 360)
-        .background(
-            ZStack {
-                LinearGradient(
-                    colors: [.bGradTop, .bGradMid, .bGradBottom],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                GrainOverlay()
-                    .blendMode(.overlay)
-                    .opacity(0.45)
+        .background(popoverBackground)
+    }
+
+    var body: some View {
+        Group {
+            if showStats {
+                StatsPageView(calendarManager: calendarManager,
+                              onBack: {
+                                  showStats = false
+                                  entryMode = .choose
+                              })
+                    .padding(18)
+                    .frame(width: 360)
+                    .background(popoverBackground)
+            } else {
+                homeContent
             }
-            .ignoresSafeArea()
-        )
+        }
+        .onAppear {
+            entryMode = .choose
+            keys.onKey = handleKey
+            keys.start()
+        }
+        .onDisappear { keys.stop() }
+        .onChange(of: timeTrackingManager.isTracking) { tracking in
+            // A finished session returns the popover to the work/personal choice
+            if !tracking { entryMode = .choose }
+        }
         .sheet(isPresented: $showProjectManager) {
             ProjectManagerView(calendarManager: calendarManager, backupManager: backupManager)
+        }
+    }
+
+    /// 1 removes the todo from the calendar; the tracked slot stays.
+    private func removeFinishedTodo(_ done: TodoCompletion) {
+        timeTrackingManager.justFinishedTodo = nil
+        Task {
+            _ = await calendarManager.deletePersonalTodo(id: done.id)
+            calendarManager.refreshPersonalTodos()
+        }
+    }
+
+    private var popoverBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [.bGradTop, .bGradMid, .bGradBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            GrainOverlay()
+                .blendMode(.overlay)
+                .opacity(0.45)
+        }
+        .ignoresSafeArea()
+    }
+
+    /// Number keys pick the mode without a Return press; Esc walks back.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        if capturingKeys { return false }
+
+        if let done = timeTrackingManager.justFinishedTodo {
+            guard let idx = KeyMonitor.digit(event) else { return false }
+            switch idx {
+            case 0: removeFinishedTodo(done); return true
+            case 1: timeTrackingManager.justFinishedTodo = nil; return true
+            default: return false
+            }
+        }
+
+        if showStats {
+            guard event.keyCode == 53 else { return false }   // Esc
+            showStats = false
+            entryMode = .choose
+            return true
+        }
+
+        switch entryMode {
+        case .choose:
+            guard let idx = KeyMonitor.digit(event) else { return false }
+            switch idx {
+            case 0: entryMode = .work
+            case 1:
+                entryMode = .personal
+                calendarManager.refreshPersonalTodos()
+            case 2: showStats = true
+            case 3: onStartBreak()
+            default: return false
+            }
+            return true
+        case .work, .personal:
+            // Esc is handled by the editor itself (clear selection, then back)
+            return false
         }
     }
 
@@ -220,6 +285,87 @@ struct PopoverContentView: View {
         Rectangle()
             .fill(Color.bBorder)
             .frame(height: 1)
+    }
+}
+
+// MARK: - Todo Completion View
+
+struct TodoCompletionView: View {
+    let todo: TodoCompletion
+    let onRemove: () -> Void
+    let onKeep: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("FINISHED?")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.bTextDim)
+
+            Text(todo.title)
+                .font(.system(size: 14, design: .monospaced))
+                .foregroundColor(.bText)
+                .lineLimit(2)
+
+            HStack(spacing: 8) {
+                choiceButton("1", "REMOVE", action: onRemove)
+                choiceButton("2", "KEEP", action: onKeep)
+            }
+
+        }
+    }
+
+    private func choiceButton(_ key: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(key)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(.black)
+                    .frame(width: 20, height: 20)
+                    .background(Color.white)
+                Text(title)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bText)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Mode Choice View
+
+struct ModeChoiceView: View {
+    let onChoose: (EntryMode) -> Void
+    let onStats: () -> Void
+    let onBreak: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            column("1", "WORK", action: { onChoose(.work) })
+            column("2", "PERSONAL", action: { onChoose(.personal) })
+            column("3", "STATS", action: onStats)
+            column("4", "BREAK", action: onBreak)
+        }
+    }
+
+    private func column(_ key: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Text(key)
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundColor(.bText)
+                Text(title)
+                    .font(.system(size: 11, design: .monospaced))
+                    .tracking(0.5)
+                    .foregroundColor(.bTextDim)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -234,15 +380,18 @@ struct TrackingStatusView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(timeTrackingManager.currentProject.uppercased())
-                .font(.system(size: 12, weight: .regular, design: .monospaced))
+            Text("\(timeTrackingManager.mode.label) · \(timeTrackingManager.currentProject.uppercased())")
+                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                .tracking(1)
                 .foregroundColor(.bTextDim)
                 .lineLimit(1)
 
-            Text(timeTrackingManager.currentTaskName)
-                .font(.system(size: 15, design: .monospaced))
-                .lineLimit(2)
-                .foregroundColor(.bText)
+            if !timeTrackingManager.currentTaskName.isEmpty {
+                Text(timeTrackingManager.currentTaskName)
+                    .font(.system(size: 15, design: .monospaced))
+                    .lineLimit(2)
+                    .foregroundColor(.bText)
+            }
 
             Text(displayTime)
                 .font(.system(size: 40, weight: .regular, design: .monospaced))
@@ -332,60 +481,5 @@ struct BreakStatusView: View {
 
     private func updateDisplayTime() {
         displayTime = breakManager.formattedTime
-    }
-}
-
-// MARK: - Today Stats View
-
-struct TodayStatsView: View {
-    @ObservedObject var calendarManager: CalendarManager
-    @ObservedObject var timeTrackingManager: TimeTrackingManager
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("TODAY")
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
-                .foregroundColor(.bTextDim)
-            Text(formatDuration(calendarManager.todaysTotalTime))
-                .font(.system(size: 14, weight: .regular, design: .monospaced))
-                .foregroundColor(.bText)
-
-            if calendarManager.todaysBreakTime > 0 {
-                Text("☾ \(formatDuration(calendarManager.todaysBreakTime))")
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundColor(.bTextDim)
-            }
-
-            Spacer()
-
-            if timeTrackingManager.isTracking, let current = currentSessionTime {
-                Text("+\(formatDuration(current))")
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundColor(.bRed)
-                Text("→ \(formatDuration(projectedTotal))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(.bTextDim)
-            }
-        }
-    }
-
-    private var currentSessionTime: TimeInterval? {
-        guard timeTrackingManager.isTracking else { return nil }
-        return TimeInterval(timeTrackingManager.elapsedSeconds)
-    }
-
-    private var projectedTotal: TimeInterval {
-        calendarManager.todaysTotalTime + (currentSessionTime ?? 0)
-    }
-
-    private func formatDuration(_ interval: TimeInterval) -> String {
-        let totalMinutes = Int(interval) / 60
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-        if hours > 0 {
-            return "\(hours)h \(minutes)m"
-        } else {
-            return "\(minutes)m"
-        }
     }
 }

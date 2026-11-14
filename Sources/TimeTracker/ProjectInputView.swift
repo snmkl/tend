@@ -2,180 +2,210 @@
 //  ProjectInputView.swift
 //  TimeTracker
 //
-//  Project selector: filter field + keyboard-navigable list + description + start.
-//  When no projects are configured, falls back to project history (autocomplete).
+//  Project selector: one button per project, selected by click or number key,
+//  then description and start. Falls back to project history when no projects
+//  are configured for the month.
 //
 
 import SwiftUI
 
 struct ProjectInputView: View {
-    @State private var projectName    = ""
-    @State private var description    = ""
-    @State private var highlightedIdx: Int? = nil
-    @State private var projectFieldFocused = false
+    @State private var selectedProject: String?
+    @State private var description = ""
+    @State private var typedNumber = ""
+    @State private var pendingSelect: DispatchWorkItem?
     @FocusState private var descriptionFocused: Bool
+    @StateObject private var keys = KeyMonitor()
 
     @ObservedObject var calendarManager: CalendarManager
-    @ObservedObject var projectHistory:  ProjectHistoryManager
     let onStartTracking: (String, String) -> Void
+    let onBack: () -> Void
 
-    private var activeProjects: [ProjectDefinition] {
-        calendarManager.currentMonthProjects.filter { $0.isActive }
+    /// The configured, active projects — the config is the only source, so a
+    /// removed project cannot come back through history.
+    private var projects: [String] { calendarManager.knownProjects }
+
+    /// A definite height keeps the scroll view from collapsing; past ~6 projects
+    /// the list scrolls instead of pushing the rest of the popover down.
+    private var listHeight: CGFloat {
+        min(CGFloat(projects.count) * 34 + 4, 220)
     }
-
-    private var listRows: [String] {
-        let q = projectName.trimmingCharacters(in: .whitespaces).lowercased()
-        if !activeProjects.isEmpty {
-            let names = q.isEmpty
-                ? activeProjects.map { $0.name }
-                : activeProjects.filter { $0.name.lowercased().contains(q) }.map { $0.name }
-            return names
-        } else {
-            return Array(projectHistory.getSuggestions(matching: projectName).prefix(8))
-        }
-    }
-
-    private var showList: Bool { projectFieldFocused && !listRows.isEmpty }
 
     private var canStart: Bool {
-        !projectName.trimmingCharacters(in: .whitespaces).isEmpty &&
+        selectedProject != nil &&
         !description.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
 
-            // ── Project filter + list ──────────────────────────────
-            VStack(alignment: .leading, spacing: 0) {
+            // ── Project buttons ───────────────────────────────────
+            if projects.isEmpty {
+                Text("No projects yet.")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(Array(projects.enumerated()), id: \.offset) { idx, name in
+                            projectButton(name, number: idx + 1,
+                                          selected: name == selectedProject)
+                        }
+                    }
+                }
+                .frame(height: listHeight)
+
+                if selectedProject == nil, !typedNumber.isEmpty {
+                    Text("project \(typedNumber)…")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                }
+            }
+
+            // ── Description + start, once a project is picked ─────
+            if let project = selectedProject {
+                Text(project.uppercased())
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+                    .lineLimit(1)
+
                 ZStack(alignment: .leading) {
                     Color.bInputBg
                     KeyboardAwareTextField(
-                        text: $projectName,
-                        placeholder: "Project…",
+                        text: $description,
+                        placeholder: "What are you working on?",
                         isFlat: true,
                         autoFocus: true,
-                        onNavigateUp:   navigateUp,
-                        onNavigateDown: navigateDown,
-                        onTabKey:       selectAndAdvance,
-                        onSubmit:       selectAndAdvance,
-                        onFocusChange:  { projectFieldFocused = $0 }
+                        onTabKey:  startIfValid,
+                        onSubmit:  startIfValid
                     )
                     .padding(.horizontal, 8)
+                    .focused($descriptionFocused)
                 }
                 .frame(maxWidth: .infinity, minHeight: 34)
                 .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
-                .onChange(of: projectName) { _ in highlightedIdx = nil }
 
-                if showList {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            ForEach(listRows.indices, id: \.self) { idx in
-                                rowButton(listRows[idx], highlighted: highlightedIdx == idx)
-                            }
-                        }
+                Button(action: startIfValid) {
+                    ZStack {
+                        Rectangle().fill(canStart ? Color.white : Color(white: 0.30))
+                        Text("START")
+                            .font(.system(size: 14, weight: .regular, design: .monospaced))
+                            .foregroundColor(canStart ? .black : Color(white: 0.55))
                     }
-                    .frame(maxHeight: 112)
-                    .background(Color.bInputBg)
-                    .overlay(
-                        Rectangle()
-                            .stroke(Color.bBorder, lineWidth: 1)
-                            .padding(.top, -1)
-                    )
+                    .frame(maxWidth: .infinity, minHeight: 36)
                 }
+                .buttonStyle(.plain)
+                .disabled(!canStart)
+                .keyboardShortcut(.return, modifiers: [.command])
             }
-
-            // ── Description ───────────────────────────────────────
-            ZStack(alignment: .leading) {
-                Color.bInputBg
-                KeyboardAwareTextField(
-                    text: $description,
-                    placeholder: "What are you working on?",
-                    isFlat: true,
-                    autoFocus: false,
-                    onTabKey:  startIfValid,
-                    onSubmit:  startIfValid
-                )
-                .padding(.horizontal, 8)
-                .focused($descriptionFocused)
-            }
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
-
-            // ── Start button ──────────────────────────────────────
-            Button(action: startIfValid) {
-                ZStack {
-                    Rectangle().fill(canStart ? Color.white : Color(white: 0.30))
-                    Text("START")
-                        .font(.system(size: 14, weight: .regular, design: .monospaced))
-                        .foregroundColor(canStart ? .black : Color(white: 0.55))
-                }
-                .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canStart)
-            .keyboardShortcut(.return, modifiers: [.command])
         }
         .onAppear {
             calendarManager.refreshCurrentMonthProjects()
-            projectFieldFocused = true
+            keys.onKey = handleKey
+            keys.start()
+        }
+        .onDisappear {
+            keys.stop()
+            pendingSelect?.cancel()
         }
     }
 
-    // MARK: - Row
+    // MARK: - Button
 
-    private func rowButton(_ name: String, highlighted: Bool) -> some View {
+    private func projectButton(_ name: String, number: Int, selected: Bool) -> some View {
         Button(action: { select(name) }) {
-            HStack {
+            HStack(spacing: 8) {
+                Text("\(number)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(selected ? .black : .bTextDim)
+                    .frame(width: 14, alignment: .trailing)
+
                 Text(name)
-                    .font(.system(size: 14, design: .monospaced))
-                    .foregroundColor(highlighted ? .black : .white)
-                Spacer()
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(selected ? .black : .bText)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(highlighted ? Color.white : Color.clear)
+            .padding(.vertical, 6)
+            .background(selected ? Color.white : Color.bInputBg)
             .contentShape(Rectangle())
+            .overlay(Rectangle().stroke(selected ? Color.white : Color.bBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Keyboard navigation
+    // MARK: - Selection
 
-    private func navigateUp() {
-        let n = listRows.count; guard n > 0 else { return }
-        highlightedIdx = ((highlightedIdx ?? n) - 1 + n) % n
-    }
-
-    private func navigateDown() {
-        let n = listRows.count; guard n > 0 else { return }
-        highlightedIdx = ((highlightedIdx ?? -1) + 1) % n
-    }
-
-    private func selectAndAdvance() {
-        if let idx = highlightedIdx, idx < listRows.count {
-            select(listRows[idx])
-        } else if !listRows.isEmpty {
-            select(listRows[0])
-        } else {
-            descriptionFocused = true
+    /// A bare digit picks that project and jumps to the description — no Return.
+    /// Past nine projects the digits accumulate into a number, so every project
+    /// stays reachable from the keyboard.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        if event.keyCode == 53 {                      // Esc: clear, then back home
+            if selectedProject != nil { selectedProject = nil } else { onBack() }
+            return true
         }
+
+        // While the description is being typed, digits belong to the text
+        if descriptionFocused { return false }
+
+        guard let value = KeyMonitor.digitValue(event), !projects.isEmpty else { return false }
+
+        if projects.count <= 9 {
+            guard value <= projects.count else { return false }
+            select(projects[value - 1])
+            return true
+        }
+
+        typedNumber += String(value)
+        let number = Int(typedNumber) ?? 0
+
+        // A bad prefix restarts from this digit alone
+        guard number >= 1, number <= projects.count else {
+            typedNumber = String(value)
+            schedulePendingSelect()
+            return true
+        }
+
+        // Nothing can extend it further, so there is no reason to wait
+        if number * 10 > projects.count {
+            select(projects[number - 1])
+        } else {
+            schedulePendingSelect()
+        }
+        return true
+    }
+
+    /// Waits briefly for another digit before committing the typed number.
+    private func schedulePendingSelect() {
+        pendingSelect?.cancel()
+        let work = DispatchWorkItem {
+            let number = Int(typedNumber) ?? 0
+            if number >= 1, number <= projects.count {
+                select(projects[number - 1])
+            }
+            typedNumber = ""
+        }
+        pendingSelect = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func select(_ name: String) {
-        projectName    = name
-        highlightedIdx = nil
+        pendingSelect?.cancel()
+        typedNumber = ""
+        selectedProject = name
         DispatchQueue.main.async { descriptionFocused = true }
     }
 
     // MARK: - Submit
 
     private func startIfValid() {
-        let project = projectName.trimmingCharacters(in: .whitespaces)
-        let desc    = description.trimmingCharacters(in: .whitespaces)
-        guard !project.isEmpty && !desc.isEmpty else { return }
+        guard let project = selectedProject else { return }
+        let desc = description.trimmingCharacters(in: .whitespaces)
+        guard !desc.isEmpty else { return }
         onStartTracking(project, desc)
-        projectHistory.recordProject(project)
-        projectName = ""
+        selectedProject = nil
         description = ""
     }
 }

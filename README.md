@@ -3,58 +3,87 @@
 
 # Tend
 
-Menu bar app for tracking billable time. Entries go straight into iCloud Calendar. No accounts, no subscriptions.
+Menu bar app for tracking work and personal time. Sessions are written to
+iCloud Calendar through EventKit.
 
 <img src="demo.png" width="340" alt="Tend screenshot">
 </div>
 
-## What it does
+## Behavior
 
-- Start a timer for a project with one click
-- Stops save automatically
-- Closing the laptop ends the session and logs it at the moment of sleep
-- Weekly breakdown by client with billing totals
-- Hourly rates per project
-- Rounds up to the nearest 30 minutes
-- Breaks: a timed break with faint ambient audio — a bell every minute, a lower
-  bell every fifth minute — saved to its own **Tend Breaks** calendar
+- The popover opens with today's slots and four choices: **1 WORK**,
+  **2 PERSONAL**, **3 STATS**, **4 BREAK**.
+- Work: pick an active project by number, type a description, `↩` starts.
+  Stopping saves the session. Sleep ends a session at the sleep timestamp.
+- Personal: pick a todo by number, `↩` starts. Stopping asks `1 remove` or
+  `2 keep` for the todo. No description is recorded.
+- Stats: month matrix and year chart replace the home content; `Esc` returns.
+- Breaks: timed, with ambient audio (a bell every minute, a lower bell every
+  fifth minute).
+- Work duration rounds up to the nearest 30 minutes; hourly rates come from the
+  project config and are used for the month's billing totals.
 
 ## Setup
 
 Requires macOS 13+ and [Xcode Command Line Tools](https://developer.apple.com/xcode/resources/).
 
 ```bash
-make install
+make install     # build, sign, copy to /Applications
+make run-demo    # synthetic data, no calendar access
 ```
 
-Open Tend from Applications. It appears in the menu bar with no dock icon.
+## Storage
 
-## How to use
+| Data | Location |
+|---|---|
+| Work sessions | **Tend** calendar, one event per session |
+| Personal time slots | **Tend Personal** calendar, one event per session |
+| Breaks | **Tend Breaks** calendar |
+| Personal todos | `~/Library/Application Support/Tend/todos.json` |
+| Project config and rates | `TEND_CONFIG` event in the **Tend** calendar, one per month |
+| Status for external readers | `~/Library/Application Support/Tend/status.txt` and `.json` |
 
-1. Click the drop icon in the menu bar, or press **⌘⌥T** from anywhere
-2. Type a project name and what you're working on
-3. Hit **Start**
-4. Press **⌘⌥T** again (or open the menu) and hit **Stop & Save**
-5. For a break, hit **[break]** in the menu or press **⌘⌥B** — any running work
-   session is saved first. Hit **END BREAK** (or **⌘⌥B** again) when you're done.
+Older versions stored todos as calendar events. On first launch after the change,
+Tend copies those events (and the old `TEND_TODOS` JSON event) into `todos.json`
+and then deletes the events.
 
-Time entries are stored in a calendar called **Tend** inside iCloud Calendar.
-Breaks go to **Tend Breaks**, so they never appear in billing totals.
+Backups: **settings → Backup** writes CSV to `~/Documents/Tend Backups`.
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `1` / `2` / `3` / `4` | work / personal / stats / break |
+| number | pick a project or todo; with 10+ projects, digits accumulate |
+| `↩` | start the picked item; end a break |
+| `⌘↩` | start; stop and save |
+| `Esc` | clear the selection, then go back; leave stats |
+| `n` / `e` | new personal todo / edit the todo list |
+| `1` / `2` | answer the finished? prompt |
+| `m` / `y` | stats: month / year |
+| `←` / `→` | stats: previous / next month or year |
+| `1–n` | stats: expand that project |
+| `⌘,` / `⌘Q` | settings / quit |
+| `⌘B` | start or end a break from anywhere |
+
+A new todo can include its slot: `Gym 19:00-20:00`. In sheets: `Tab` moves
+between fields, `⌘N` adds a row, `⌘↩` saves, `Esc` cancels.
 
 ## Status line
 
-Tend keeps `~/Library/Application Support/Tend/status.txt` current — the
-formatted line, rewritten once a second only while a session is running:
+`status.txt` is rewritten once a second while a session runs:
 
 ```
 acme 00:42 · 3h25 today · 34h00 W45
 ```
 
-and `status.json` alongside it with the raw numbers (`sessionStarted`,
-`todayWork`, `weekRoundedSeconds`, `pendingEntries`, …). No helper script, no IPC;
-reading the line is one `cat`:
+`status.json` holds the same numbers (`sessionStarted`, `todayWork`,
+`weekRoundedSeconds`, `pendingEntries`, …).
 
 ```tmux
 set -g status-interval 1
 set -g status-right '#(cat "$HOME/Library/Application Support/Tend/status.txt") %H:%M'
 ```
+
+A failed calendar write (stale store, revoked access) keeps the session in a
+retry queue; `[! N unsaved]` in the footer shows its size.

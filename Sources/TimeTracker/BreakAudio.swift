@@ -86,12 +86,6 @@ final class BreakAudio {
 
     /// True once the engine is rendering. Lags `start(from:)` by the one-time
     /// buffer render on the first session of a process.
-    var isPlaying: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return started
-    }
-
     /// Starts the pad loop and rings bells relative to `start`.
     ///
     /// Rendering the buffers costs a few hundred milliseconds (seconds in an
