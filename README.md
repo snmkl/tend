@@ -25,16 +25,31 @@ iCloud Calendar through EventKit.
 
 ## Screens
 
-| | |
-|---|---|
-| <img src="docs/screens/01-home.png" width="330"><br>home | <img src="docs/screens/02-work-picker.png" width="330"><br>work, picking a project |
-| <img src="docs/screens/03-work-selected.png" width="330"><br>work, description | <img src="docs/screens/04-personal-list.png" width="330"><br>personal todos |
-| <img src="docs/screens/05-personal-selected.png" width="330"><br>personal, picked | <img src="docs/screens/06-personal-add.png" width="330"><br>adding a todo (`n`) |
-| <img src="docs/screens/07-stats-month.png" width="330"><br>stats, month | <img src="docs/screens/08-stats-year.png" width="330"><br>stats, year |
-| <img src="docs/screens/09-todos-editor.png" width="330"><br>todo editor (`e`) | <img src="docs/screens/10-projects.png" width="330"><br>settings (`⌘,`) |
-| <img src="docs/screens/11-tracking.png" width="330"><br>tracking | <img src="docs/screens/12-break.png" width="330"><br>break |
-| <img src="docs/screens/13-finished-prompt.png" width="330"><br>finished? prompt | |
-
+<table>
+  <tr>
+    <td align="center" valign="bottom"><img src="docs/screens/01-home.png" width="230"><br><sub>home</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/02-work-picker.png" width="230"><br><sub>work — pick a project</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/03-work-selected.png" width="230"><br><sub>work — description</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="bottom"><img src="docs/screens/04-personal-list.png" width="230"><br><sub>personal todos</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/05-personal-selected.png" width="230"><br><sub>personal — picked</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/06-personal-add.png" width="230"><br><sub>personal — add (`n`)</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="bottom"><img src="docs/screens/07-stats-month.png" width="230"><br><sub>stats — month</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/08-stats-year.png" width="230"><br><sub>stats — year</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/09-todos-editor.png" width="230"><br><sub>todo editor (`e`)</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="bottom"><img src="docs/screens/10-projects.png" width="230"><br><sub>settings (`⌘,`)</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/11-tracking.png" width="230"><br><sub>tracking</sub></td>
+    <td align="center" valign="bottom"><img src="docs/screens/12-break.png" width="230"><br><sub>break</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="bottom"><img src="docs/screens/13-finished-prompt.png" width="230"><br><sub>finished? prompt</sub></td>
+  </tr>
+</table>
 
 ## Setup
 
