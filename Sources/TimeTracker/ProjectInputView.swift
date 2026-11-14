@@ -57,9 +57,7 @@ struct ProjectInputView: View {
                 }
 
                 if pageCount > 1 {
-                    Text("\(currentPage + 1)/\(pageCount)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.bTextDim)
+                    pager
                 }
             }
 
@@ -106,6 +104,32 @@ struct ProjectInputView: View {
             keys.start()
         }
         .onDisappear { keys.stop() }
+    }
+
+    // MARK: - Pager
+
+    private var pager: some View {
+        HStack(spacing: 6) {
+            Button(action: { changePage(by: -1) }) {
+                Text("‹")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            }
+            .buttonStyle(.plain)
+            .help("Previous page  0")
+
+            Text("\(currentPage + 1)/\(pageCount)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.bTextDim)
+
+            Button(action: { changePage(by: 1) }) {
+                Text("›")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            }
+            .buttonStyle(.plain)
+            .help("Next page  9")
+        }
     }
 
     // MARK: - Button
