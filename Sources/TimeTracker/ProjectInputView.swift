@@ -2,9 +2,8 @@
 //  ProjectInputView.swift
 //  TimeTracker
 //
-//  Project selector: one button per project, selected by click or number key,
-//  then description and start. Falls back to project history when no projects
-//  are configured for the month.
+//  Project picker: eight projects per page, chosen by number, then a description
+//  and start. `9` pages forward, `0` back.
 //
 
 import SwiftUI
@@ -12,8 +11,7 @@ import SwiftUI
 struct ProjectInputView: View {
     @State private var selectedProject: String?
     @State private var description = ""
-    @State private var typedNumber = ""
-    @State private var pendingSelect: DispatchWorkItem?
+    @State private var page = 0
     @FocusState private var descriptionFocused: Bool
     @StateObject private var keys = KeyMonitor()
 
@@ -21,14 +19,20 @@ struct ProjectInputView: View {
     let onStartTracking: (String, String) -> Void
     let onBack: () -> Void
 
+    private static let pageSize = 8
+
     /// The configured, active projects — the config is the only source, so a
     /// removed project cannot come back through history.
     private var projects: [String] { calendarManager.knownProjects }
 
-    /// A definite height keeps the scroll view from collapsing; past ~6 projects
-    /// the list scrolls instead of pushing the rest of the popover down.
-    private var listHeight: CGFloat {
-        min(CGFloat(projects.count) * 34 + 4, 220)
+    private var pageCount: Int {
+        max(1, (projects.count + Self.pageSize - 1) / Self.pageSize)
+    }
+
+    private var currentPage: Int { min(page, pageCount - 1) }
+
+    private var pageProjects: [String] {
+        Array(projects.dropFirst(currentPage * Self.pageSize).prefix(Self.pageSize))
     }
 
     private var canStart: Bool {
@@ -45,19 +49,16 @@ struct ProjectInputView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(.bTextDim)
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 4) {
-                        ForEach(Array(projects.enumerated()), id: \.offset) { idx, name in
-                            projectButton(name, number: idx + 1,
-                                          selected: name == selectedProject)
-                        }
+                VStack(spacing: 4) {
+                    ForEach(pageProjects.indices, id: \.self) { idx in
+                        projectButton(pageProjects[idx], number: idx + 1,
+                                      selected: pageProjects[idx] == selectedProject)
                     }
                 }
-                .frame(height: listHeight)
 
-                if selectedProject == nil, !typedNumber.isEmpty {
-                    Text("project \(typedNumber)…")
-                        .font(.system(size: 11, design: .monospaced))
+                if pageCount > 1 {
+                    Text("\(currentPage + 1)/\(pageCount)")
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.bTextDim)
                 }
             }
@@ -104,10 +105,7 @@ struct ProjectInputView: View {
             keys.onKey = handleKey
             keys.start()
         }
-        .onDisappear {
-            keys.stop()
-            pendingSelect?.cancel()
-        }
+        .onDisappear { keys.stop() }
     }
 
     // MARK: - Button
@@ -136,11 +134,8 @@ struct ProjectInputView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Selection
+    // MARK: - Keys
 
-    /// A bare digit picks that project and jumps to the description — no Return.
-    /// Past nine projects the digits accumulate into a number, so every project
-    /// stays reachable from the keyboard.
     private func handleKey(_ event: NSEvent) -> Bool {
         if event.keyCode == 53 {                      // Esc: clear, then back home
             if selectedProject != nil { selectedProject = nil } else { onBack() }
@@ -150,50 +145,31 @@ struct ProjectInputView: View {
         // While the description is being typed, digits belong to the text
         if descriptionFocused { return false }
 
-        guard let value = KeyMonitor.digitValue(event), !projects.isEmpty else { return false }
+        guard let number = KeyMonitor.number(event), !projects.isEmpty else { return false }
 
-        if projects.count <= 9 {
-            guard value <= projects.count else { return false }
-            select(projects[value - 1])
+        switch number {
+        case 9:
+            changePage(by: 1)
             return true
-        }
-
-        typedNumber += String(value)
-        let number = Int(typedNumber) ?? 0
-
-        // A bad prefix restarts from this digit alone
-        guard number >= 1, number <= projects.count else {
-            typedNumber = String(value)
-            schedulePendingSelect()
+        case 0:
+            changePage(by: -1)
             return true
+        case 1...Self.pageSize:
+            guard number <= pageProjects.count else { return false }
+            select(pageProjects[number - 1])
+            return true
+        default:
+            return false
         }
-
-        // Nothing can extend it further, so there is no reason to wait
-        if number * 10 > projects.count {
-            select(projects[number - 1])
-        } else {
-            schedulePendingSelect()
-        }
-        return true
     }
 
-    /// Waits briefly for another digit before committing the typed number.
-    private func schedulePendingSelect() {
-        pendingSelect?.cancel()
-        let work = DispatchWorkItem {
-            let number = Int(typedNumber) ?? 0
-            if number >= 1, number <= projects.count {
-                select(projects[number - 1])
-            }
-            typedNumber = ""
-        }
-        pendingSelect = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    private func changePage(by delta: Int) {
+        guard pageCount > 1 else { return }
+        page = ((currentPage + delta) % pageCount + pageCount) % pageCount
+        selectedProject = nil
     }
 
     private func select(_ name: String) {
-        pendingSelect?.cancel()
-        typedNumber = ""
         selectedProject = name
         DispatchQueue.main.async { descriptionFocused = true }
     }

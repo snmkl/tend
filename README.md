@@ -166,7 +166,8 @@ Backups: **settings → Backup** writes CSV to `~/Documents/Tend Backups`.
 | Key | Action |
 |---|---|
 | `1` / `2` / `3` / `4` | work / personal / stats / break |
-| number | pick a project or todo; with 10+ projects, digits accumulate |
+| `1–8` | pick a project or todo on the current page |
+| `9` / `0` | next / previous page of projects or todos |
 | `↩` | start the picked item; end a break |
 | `⌘↩` | start; stop and save |
 | `Esc` | clear the selection, then go back; leave stats |

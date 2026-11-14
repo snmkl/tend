@@ -35,6 +35,16 @@ final class KeyMonitor: ObservableObject {
         digitValue(event).map { $0 - 1 }
     }
 
+    /// Value of a bare number key (`0`–`9`).
+    static func number(_ event: NSEvent) -> Int? {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              let chars = event.charactersIgnoringModifiers,
+              chars.count == 1,
+              let value = Int(chars), (0...9).contains(value)
+        else { return nil }
+        return value
+    }
+
     /// Value of a bare digit key (`1`–`9`).
     static func digitValue(_ event: NSEvent) -> Int? {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,

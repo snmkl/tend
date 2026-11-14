@@ -19,9 +19,22 @@ struct PersonalTodoView: View {
     @State private var showEditor = false
     @State private var isAdding = false
     @State private var newTitle = ""
+    @State private var page = 0
     @StateObject private var keys = KeyMonitor()
 
-    private var todos: [PersonalTodo] { Array(calendarManager.personalTodos.prefix(9)) }
+    private static let pageSize = 8
+
+    private var todos: [PersonalTodo] { calendarManager.personalTodos }
+
+    private var pageCount: Int {
+        max(1, (todos.count + Self.pageSize - 1) / Self.pageSize)
+    }
+
+    private var currentPage: Int { min(page, pageCount - 1) }
+
+    private var pageTodos: [PersonalTodo] {
+        Array(todos.dropFirst(currentPage * Self.pageSize).prefix(Self.pageSize))
+    }
 
     private var selectedTodo: PersonalTodo? {
         todos.first { $0.id == selectedID }
@@ -34,6 +47,13 @@ struct PersonalTodoView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .tracking(1)
                     .foregroundColor(.bTextDim)
+
+                if pageCount > 1 {
+                    Text("\(currentPage + 1)/\(pageCount)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                }
+
                 Spacer()
                 Button(action: { showEditor = true }) {
                     Text("edit")
@@ -67,7 +87,7 @@ struct PersonalTodoView: View {
                     .foregroundColor(.bTextDim)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(todos.enumerated()), id: \.element.id) { idx, todo in
+                    ForEach(Array(pageTodos.enumerated()), id: \.element.id) { idx, todo in
                         row(todo, number: idx + 1, selected: todo.id == selectedID)
                     }
                 }
@@ -182,9 +202,28 @@ struct PersonalTodoView: View {
         if chars == "n" { beginNew(); return true }
         if chars == "e" { showEditor = true; return true }
 
-        guard let idx = KeyMonitor.digit(event), idx < todos.count else { return false }
-        select(todos[idx])
-        return true
+        guard let number = KeyMonitor.number(event), !todos.isEmpty else { return false }
+
+        switch number {
+        case 9:
+            changePage(by: 1)
+            return true
+        case 0:
+            changePage(by: -1)
+            return true
+        case 1...Self.pageSize:
+            guard number <= pageTodos.count else { return false }
+            select(pageTodos[number - 1])
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func changePage(by delta: Int) {
+        guard pageCount > 1 else { return }
+        page = ((currentPage + delta) % pageCount + pageCount) % pageCount
+        selectedID = nil
     }
 
     private func beginNew() {
