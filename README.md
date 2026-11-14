@@ -25,29 +25,96 @@ iCloud Calendar through EventKit.
 
 ## Screens
 
+Click a screenshot to enlarge it.
+
 <table>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screens/01-home.png" width="230"><br><sub>home</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/02-work-picker.png" width="230"><br><sub>work — pick a project</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/03-work-selected.png" width="230"><br><sub>work — description</sub></td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/01-home.png" width="230"></summary>
+        <img src="docs/screens/01-home.png" width="420"><br><sub>home</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/02-work-picker.png" width="230"></summary>
+        <img src="docs/screens/02-work-picker.png" width="420"><br><sub>work — pick a project</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/03-work-selected.png" width="230"></summary>
+        <img src="docs/screens/03-work-selected.png" width="420"><br><sub>work — description</sub>
+      </details>
+    </td>
   </tr>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screens/04-personal-list.png" width="230"><br><sub>personal todos</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/05-personal-selected.png" width="230"><br><sub>personal — picked</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/06-personal-add.png" width="230"><br><sub>personal — add (`n`)</sub></td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/04-personal-list.png" width="230"></summary>
+        <img src="docs/screens/04-personal-list.png" width="420"><br><sub>personal todos</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/05-personal-selected.png" width="230"></summary>
+        <img src="docs/screens/05-personal-selected.png" width="420"><br><sub>personal — picked</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/06-personal-add.png" width="230"></summary>
+        <img src="docs/screens/06-personal-add.png" width="420"><br><sub>personal — add (`n`)</sub>
+      </details>
+    </td>
   </tr>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screens/07-stats-month.png" width="230"><br><sub>stats — month</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/08-stats-year.png" width="230"><br><sub>stats — year</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/09-todos-editor.png" width="230"><br><sub>todo editor (`e`)</sub></td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/07-stats-month.png" width="230"></summary>
+        <img src="docs/screens/07-stats-month.png" width="420"><br><sub>stats — month</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/08-stats-year.png" width="230"></summary>
+        <img src="docs/screens/08-stats-year.png" width="420"><br><sub>stats — year</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/09-todos-editor.png" width="230"></summary>
+        <img src="docs/screens/09-todos-editor.png" width="420"><br><sub>todo editor (`e`)</sub>
+      </details>
+    </td>
   </tr>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screens/10-projects.png" width="230"><br><sub>settings (`⌘,`)</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/11-tracking.png" width="230"><br><sub>tracking</sub></td>
-    <td align="center" valign="bottom"><img src="docs/screens/12-break.png" width="230"><br><sub>break</sub></td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/10-projects.png" width="230"></summary>
+        <img src="docs/screens/10-projects.png" width="420"><br><sub>settings (`⌘,`)</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/11-tracking.png" width="230"></summary>
+        <img src="docs/screens/11-tracking.png" width="420"><br><sub>tracking</sub>
+      </details>
+    </td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/12-break.png" width="230"></summary>
+        <img src="docs/screens/12-break.png" width="420"><br><sub>break</sub>
+      </details>
+    </td>
   </tr>
   <tr>
-    <td align="center" valign="bottom"><img src="docs/screens/13-finished-prompt.png" width="230"><br><sub>finished? prompt</sub></td>
+    <td align="center" valign="top">
+      <details>
+        <summary><img src="docs/screens/13-finished-prompt.png" width="230"></summary>
+        <img src="docs/screens/13-finished-prompt.png" width="420"><br><sub>finished? prompt</sub>
+      </details>
+    </td>
   </tr>
 </table>
 
