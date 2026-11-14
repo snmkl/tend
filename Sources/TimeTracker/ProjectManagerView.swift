@@ -1,134 +1,112 @@
 //
 //  ProjectManagerView.swift
-//  TimeTracker
+//  Tend
 //
-//  In-app editor for project definitions and hourly rates.
-//  Config is stored as a TEND_CONFIG event in the Tend calendar.
+//  Project settings, shown inside the popover (not a window). The list is the
+//  current config; saving writes this month's TEND_CONFIG event.
 //
 
 import SwiftUI
 
-struct ProjectManagerView: View {
+struct ProjectSettingsPage: View {
     @ObservedObject var calendarManager: CalendarManager
     let backupManager: BackupManager?
-    @Environment(\.dismiss) var dismiss
+    let onBack: () -> Void
 
     @State private var projects: [ProjectDefinition] = []
+    @State private var isLoading = true
     @State private var isSaving = false
-    @State private var backupStatus: String? = nil
-
-    private var monthTitle: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMMM yyyy"
-        return formatter.string(from: Date())
-    }
+    @State private var status: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Projects — \(monthTitle)")
-                    .font(.headline)
-                    .foregroundColor(.primary)
+                Text("PROJECTS")
+                    .font(.system(size: 10, design: .monospaced))
+                    .tracking(1)
+                    .foregroundColor(.bTextDim)
                 Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            // Project list
-            if projects.isEmpty {
-                VStack {
-                    Spacer()
-                    Text("No projects yet. Add one below.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
+                Button(action: onBack) {
+                    Text("back")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+
+            Rectangle()
+                .fill(Color.bBorder)
+                .frame(height: 1)
+                .padding(.vertical, 2)
+
+            if isLoading {
+                Text("Loading…")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            } else if projects.isEmpty {
+                Text("No projects.")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 6) {
                         ForEach(projects.indices, id: \.self) { index in
-                            ProjectRowView(project: $projects[index]) {
-                                projects.remove(at: index)
-                            }
-                            if index < projects.count - 1 {
-                                Divider().padding(.leading, 16)
-                            }
+                            ProjectSettingsRow(
+                                project: $projects[index],
+                                onDelete: { projects.remove(at: index) }
+                            )
                         }
                     }
                 }
+                .frame(maxHeight: 300)
             }
 
-            Divider()
+            HStack(spacing: 10) {
+                Button(action: addProject) {
+                    Text("+ add")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bText)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("n", modifiers: .command)
 
-            // Footer
-            VStack(spacing: 4) {
-                if let status = backupStatus {
+                Button(action: performBackup) {
+                    Text("backup")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bTextDim)
+                }
+                .buttonStyle(.plain)
+                .help("Export all data to CSV in ~/Documents/Tend Backups")
+
+                Spacer()
+
+                if let status {
                     Text(status)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.bTextDim)
                 }
 
-                HStack(spacing: 12) {
-                    Button(action: addProject) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus")
-                            Text("Add Project")
-                        }
-                        .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundColor(.primary)
-                    .keyboardShortcut("n", modifiers: .command)
-
-                    Button(action: performBackup) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.doc")
-                            Text("Backup")
-                        }
-                        .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundColor(.primary)
-                    .help("Export all data to CSV in ~/Documents/Tend Backups")
-
-                    Spacer()
-
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundColor(.secondary)
-                    .font(.caption)
-                    .keyboardShortcut(.cancelAction)
-
-                    Button(action: save) {
-                        Text(isSaving ? "Saving…" : "Save")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.primary)
-                    .controlSize(.small)
-                    .disabled(isSaving)
-                    .keyboardShortcut(.return, modifiers: .command)
+                Button(action: save) {
+                    Text(isSaving ? "saving…" : "save")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.bText)
                 }
+                .buttonStyle(.plain)
+                .disabled(isSaving)
+                .keyboardShortcut(.return, modifiers: .command)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
         }
-        .frame(width: 380, height: 300)
-        .background(Color(NSColor.windowBackgroundColor))
-        .onAppear {
-            loadConfig()
-        }
+        .onAppear(perform: load)
     }
 
-    private func loadConfig() {
+    private func load() {
         Task {
             let config = await calendarManager.loadMonthConfig(for: Date())
-            await MainActor.run { projects = config?.projects ?? [] }
+            await MainActor.run {
+                projects = config?.projects ?? []
+                isLoading = false
+            }
         }
     }
 
@@ -138,76 +116,81 @@ struct ProjectManagerView: View {
 
     private func save() {
         isSaving = true
-        let config = MonthConfig(projects: projects)
+        let config = MonthConfig(projects: projects.filter {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        })
         Task {
             await calendarManager.saveMonthConfig(config, for: Date())
             await MainActor.run {
                 isSaving = false
-                dismiss()
+                onBack()
             }
         }
     }
 
     private func performBackup() {
         guard let backup = backupManager else {
-            backupStatus = "Backup unavailable"
+            status = "backup unavailable"
             return
         }
-
-        backupStatus = "Backing up…"
+        status = "backing up…"
         Task {
-            let success = await backup.performBackup()
-            await MainActor.run {
-                backupStatus = success ? "✓ Backup saved" : "⚠️ Backup failed"
-            }
+            let ok = await backup.performBackup()
+            await MainActor.run { status = ok ? "✓ saved" : "⚠️ failed" }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            await MainActor.run { backupStatus = nil }
+            await MainActor.run { status = nil }
         }
     }
 }
 
-// MARK: - Project Row
+// MARK: - Row
 
-private struct ProjectRowView: View {
+private struct ProjectSettingsRow: View {
     @Binding var project: ProjectDefinition
     let onDelete: () -> Void
 
-    @State private var rateText: String = ""
+    @State private var rateText = ""
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Toggle("", isOn: $project.isActive)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .controlSize(.small)
 
-            TextField("Project name", text: $project.name)
-                .textFieldStyle(.plain)
-                .foregroundColor(.primary)
-                .font(.callout)
-
-            Spacer()
-
-            HStack(spacing: 2) {
-                TextField("—", text: $rateText)
-                    .textFieldStyle(.plain)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 52)
-                    .foregroundColor(.primary)
-                    .font(.callout)
-                Text("/hr")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+            ZStack(alignment: .leading) {
+                Color.bInputBg
+                KeyboardAwareTextField(
+                    text: $project.name,
+                    placeholder: "Project",
+                    isFlat: true,
+                    autoFocus: false
+                )
+                .padding(.horizontal, 6)
             }
+            .frame(height: 26)
+            .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
+
+            ZStack(alignment: .leading) {
+                Color.bInputBg
+                KeyboardAwareTextField(
+                    text: $rateText,
+                    placeholder: "rate",
+                    isFlat: true,
+                    autoFocus: false
+                )
+                .padding(.horizontal, 6)
+            }
+            .frame(width: 62, height: 26)
+            .overlay(Rectangle().stroke(Color.bBorder, lineWidth: 1))
 
             Button(action: onDelete) {
-                Image(systemName: "minus.circle")
-                    .foregroundColor(.secondary)
-                    .font(.caption)
+                Text("−")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(.bTextDim)
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
         .onAppear {
             if let rate = project.hourlyRate {
                 rateText = rate.truncatingRemainder(dividingBy: 1) == 0

@@ -41,6 +41,37 @@ struct PersonalTodoView: View {
     }
 
     var body: some View {
+        Group {
+            if showEditor {
+                TodoSettingsPage(calendarManager: calendarManager) {
+                    showEditor = false
+                    calendarManager.refreshPersonalTodos()
+                }
+            } else {
+                listContent
+            }
+        }
+        .onAppear {
+            calendarManager.refreshPersonalTodos()
+            keys.onKey = handleKey
+            keys.start()
+        }
+        .onDisappear {
+            keys.stop()
+            capturingKeys = false
+        }
+        .onChange(of: showEditor) { shown in
+            // The editor owns the keyboard while it is up
+            if shown {
+                keys.stop()
+            } else {
+                keys.onKey = handleKey
+                keys.start()
+            }
+        }
+    }
+
+    private var listContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("TODOS")
@@ -49,9 +80,7 @@ struct PersonalTodoView: View {
                     .foregroundColor(.bTextDim)
 
                 if pageCount > 1 {
-                    Text("\(currentPage + 1)/\(pageCount)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.bTextDim)
+                    pager
                 }
 
                 Spacer()
@@ -98,27 +127,33 @@ struct PersonalTodoView: View {
                 startButton
             }
         }
-        .onAppear {
-            calendarManager.refreshPersonalTodos()
-            keys.onKey = handleKey
-            keys.start()
-        }
-        .onDisappear {
-            keys.stop()
-            capturingKeys = false
-        }
-        .onChange(of: showEditor) { shown in
-            // The sheet owns the keyboard while it is up
-            if shown {
-                keys.stop()
-            } else {
-                keys.onKey = handleKey
-                keys.start()
+    }
+
+    // MARK: - Pager
+
+    private var pager: some View {
+        HStack(spacing: 6) {
+            Button(action: { changePage(by: -1) }) {
+                Text("‹")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
             }
+            .buttonStyle(.plain)
+            .help("Previous page  0")
+
+            Text("\(currentPage + 1)/\(pageCount)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.bTextDim)
+
+            Button(action: { changePage(by: 1) }) {
+                Text("›")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.bTextDim)
+            }
+            .buttonStyle(.plain)
+            .help("Next page  9")
         }
-        .sheet(isPresented: $showEditor) {
-            PersonalTodoManagerView(calendarManager: calendarManager)
-        }
+        .padding(.leading, 2)
     }
 
     // MARK: - Row

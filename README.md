@@ -79,8 +79,8 @@ Backups: settings → Backup writes CSV to `~/Documents/Tend Backups`.
 - `⌘,` / `⌘Q` — settings / quit
 - `⌘B` — start or end a break from anywhere
 
-A new todo can include its slot: `Gym 19:00-20:00`. In sheets: Tab moves between
-fields, `⌘N` adds a row, `⌘Return` saves, `Esc` cancels.
+A new todo can include its slot: `Gym 19:00-20:00`. In the editors: Tab moves
+between fields, `⌘N` adds a row, `⌘Return` saves, `Esc` goes back.
 
 ## Status line
 

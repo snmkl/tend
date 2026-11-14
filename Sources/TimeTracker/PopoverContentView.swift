@@ -95,7 +95,7 @@ struct PopoverContentView: View {
     let onEndBreak: () -> Void
     let onQuit: () -> Void
 
-    @State private var showProjectManager = false
+    @State private var showSettings = false
     @State private var showStats = false
     @State private var entryMode: EntryMode = .choose
     /// Set while a subview is taking raw keystrokes, so number/Esc shortcuts back off.
@@ -156,7 +156,7 @@ struct PopoverContentView: View {
             }
 
             HStack {
-                Button(action: { showProjectManager = true }) {
+                Button(action: { showSettings = true }) {
                     Text("settings")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(.bTextDim)
@@ -200,6 +200,13 @@ struct PopoverContentView: View {
                     .padding(18)
                     .frame(width: 360)
                     .background(popoverBackground)
+            } else if showSettings {
+                ProjectSettingsPage(calendarManager: calendarManager,
+                                    backupManager: backupManager,
+                                    onBack: { showSettings = false })
+                    .padding(18)
+                    .frame(width: 360)
+                    .background(popoverBackground)
             } else {
                 homeContent
             }
@@ -213,9 +220,6 @@ struct PopoverContentView: View {
         .onChange(of: timeTrackingManager.isTracking) { tracking in
             // A finished session returns the popover to the work/personal choice
             if !tracking { entryMode = .choose }
-        }
-        .sheet(isPresented: $showProjectManager) {
-            ProjectManagerView(calendarManager: calendarManager, backupManager: backupManager)
         }
     }
 
@@ -255,9 +259,10 @@ struct PopoverContentView: View {
             }
         }
 
-        if showStats {
+        if showStats || showSettings {
             guard event.keyCode == 53 else { return false }   // Esc
             showStats = false
+            showSettings = false
             entryMode = .choose
             return true
         }
