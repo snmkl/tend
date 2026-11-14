@@ -6,7 +6,7 @@
 Menu bar app for tracking work and personal time. Sessions are written to
 iCloud Calendar through EventKit.
 
-<img src="demo.png" width="340" alt="Tend screenshot">
+<img src="docs/screens/01-home.png" width="340" alt="Tend home">
 </div>
 
 ## Behavior
@@ -23,14 +23,44 @@ iCloud Calendar through EventKit.
 - Work duration rounds up to the nearest 30 minutes; hourly rates come from the
   project config and are used for the month's billing totals.
 
+## Screens
+
+| | |
+|---|---|
+| <img src="docs/screens/01-home.png" width="330"><br>home | <img src="docs/screens/02-work-picker.png" width="330"><br>work, picking a project |
+| <img src="docs/screens/03-work-selected.png" width="330"><br>work, description | <img src="docs/screens/04-personal-list.png" width="330"><br>personal todos |
+| <img src="docs/screens/05-personal-selected.png" width="330"><br>personal, picked | <img src="docs/screens/06-personal-add.png" width="330"><br>adding a todo (`n`) |
+| <img src="docs/screens/07-stats-month.png" width="330"><br>stats, month | <img src="docs/screens/08-stats-year.png" width="330"><br>stats, year |
+| <img src="docs/screens/09-todos-editor.png" width="330"><br>todo editor (`e`) | <img src="docs/screens/10-projects.png" width="330"><br>settings (`⌘,`) |
+| <img src="docs/screens/11-tracking.png" width="330"><br>tracking | <img src="docs/screens/12-break.png" width="330"><br>break |
+| <img src="docs/screens/13-finished-prompt.png" width="330"><br>finished? prompt | |
+
+
 ## Setup
 
 Requires macOS 13+ and [Xcode Command Line Tools](https://developer.apple.com/xcode/resources/).
 
 ```bash
-make install     # build, sign, copy to /Applications
-make run-demo    # synthetic data, no calendar access
+make             # build build/Tend.app (universal, ad-hoc signed)
+make run         # build, then launch it
+make run-demo    # launch with synthetic data; no calendar access
+make install     # optimized build, copy to /Applications
+make uninstall   # remove /Applications/Tend.app
 ```
+
+`make install` refuses to run while Tend is open. macOS ties the Calendar grant to
+the binary's ad-hoc signature, so replacing a running copy's binary revokes access
+until it is relaunched:
+
+```bash
+pkill -f "Tend.app/Contents/MacOS/Tend"   # or quit from the popover
+make install
+```
+
+Calendar access is requested on first launch; if it goes missing, check System
+Settings → Privacy & Security → Calendars. `make login-item` and
+`make login-item-remove` toggle launch at login; `make release` builds an
+optimized universal binary.
 
 ## Storage
 
